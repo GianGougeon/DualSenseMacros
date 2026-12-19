@@ -77,6 +77,7 @@ enum Dialog {
     NewGame,
     RenameGame(usize),
     Settings,
+    Templates,
 }
 
 impl Dialog {
@@ -93,6 +94,7 @@ impl Dialog {
             Dialog::NewGame => 9,
             Dialog::RenameGame(_) => 10,
             Dialog::Settings => 11,
+            Dialog::Templates => 12,
         }
     }
 }
@@ -167,6 +169,92 @@ fn conflict_text(scripts: &[Script], si: usize) -> String {
         "Mismo disparador que {}: se ejecutan los dos a la vez.",
         others.join(", ")
     )
+}
+
+/// Plantillas: titulo y descripcion (el orden coincide con `apply_template`).
+const TEMPLATES: [(&str, &str); 4] = [
+    (
+        "Turbo",
+        "Mientras mantenes el disparador, pulsa la tecla cada 70 ms. Al soltar, para.",
+    ),
+    (
+        "Mantener tecla",
+        "La tecla queda apretada mientras mantenes el disparador y se suelta al soltarlo.",
+    ),
+    (
+        "Spam encendido/apagado",
+        "Un toque empieza a pulsar la tecla cada 130 ms; otro toque lo apaga.",
+    ),
+    (
+        "Escribir mensaje",
+        "Abre el chat con T, escribe el texto y manda Enter.",
+    ),
+];
+
+fn tap_step(delay_ms: u32, key: Key) -> Step {
+    Step {
+        jitter_ms: 0,
+        delay_ms,
+        action: Action::KeyTap { key, hold_ms: 30 },
+    }
+}
+
+/// Aplica una plantilla al script (pasos, modo y "cortar al soltar").
+fn apply_template(s: &mut Script, index: usize) {
+    let key = s
+        .steps
+        .iter()
+        .find_map(|st| match st.action {
+            Action::KeyTap { key, .. } | Action::KeyDown { key } => Some(key),
+            _ => None,
+        })
+        .unwrap_or(Key(0x45)); // E
+    let wait = |ms: u32| Step {
+        jitter_ms: 0,
+        delay_ms: ms,
+        action: Action::Wait,
+    };
+    match index {
+        0 => {
+            s.run_mode = RunMode::RepeatWhileHeld;
+            s.cancel_on_release = true;
+            s.steps = vec![tap_step(0, key), wait(40)];
+        }
+        1 => {
+            s.run_mode = RunMode::Once;
+            s.cancel_on_release = true;
+            // Queda apretada hasta soltar el disparador (que corta y suelta todo).
+            s.steps = vec![
+                Step {
+                    jitter_ms: 0,
+                    delay_ms: 0,
+                    action: Action::KeyDown { key },
+                },
+                wait(3_600_000),
+            ];
+        }
+        2 => {
+            s.run_mode = RunMode::Toggle;
+            s.cancel_on_release = false;
+            s.steps = vec![tap_step(0, key), wait(100)];
+        }
+        _ => {
+            s.run_mode = RunMode::Once;
+            s.cancel_on_release = false;
+            s.steps = vec![
+                tap_step(0, Key(0x54)), // T
+                Step {
+                    jitter_ms: 0,
+                    delay_ms: 150,
+                    action: Action::Text {
+                        text: "gg".into(),
+                        interval_ms: 15,
+                    },
+                },
+                tap_step(80, Key(0x0D)),
+            ];
+        }
+    }
 }
 
 fn engine_settings(c: &crate::script::AppConfig) -> engine::EngineSettings {
@@ -827,6 +915,10 @@ impl Ctl {
             Dialog::NewGame => ("Nuevo juego".into(), "Se crea una carpeta para sus scripts.".into()),
             Dialog::RenameGame(_) => ("Renombrar juego".into(), String::new()),
             Dialog::Settings => ("Ajustes".into(), String::new()),
+            Dialog::Templates => (
+                "Plantillas".into(),
+                "Reemplazan los pasos y el modo de ejecucion del script. La tecla se toma del primer paso de tecla (o E).".into(),
+            ),
         };
         if let Some(text) = self.dialog_input.take() {
             g.set_dialog_input(ss(text));
@@ -1095,6 +1187,14 @@ pub fn run(
         g.set_sel_buttons(ModelRc::from(c.selected_buttons.clone()));
         g.set_mapping(ModelRc::from(c.mapping.clone()));
         g.set_settings(ModelRc::from(c.settings.clone()));
+        let templates: Vec<TemplateRow> = TEMPLATES
+            .iter()
+            .map(|(t, d)| TemplateRow {
+                title: ss(t),
+                detail: ss(d),
+            })
+            .collect();
+        g.set_templates(ModelRc::from(Rc::new(VecModel::from(templates))));
         g.set_log(ModelRc::from(c.log.clone()));
         let keys: Vec<SharedString> = Key::all().iter().map(|k| ss(k.name())).collect();
         g.set_key_names(ModelRc::from(Rc::new(VecModel::from(keys))));
@@ -1123,6 +1223,22 @@ pub fn run(
             } else {
                 "Modo simulacion apagado"
             },
+            false,
+        );
+    });
+    on!(ui, ctl, on_open_templates, |c| {
+        if c.cur().is_some() {
+            c.dialog = Dialog::Templates;
+        }
+    });
+    on!(ui, ctl, on_apply_template, |c, i| {
+        c.dialog = Dialog::None;
+        c.edit(|s| apply_template(s, i as usize));
+        c.toast(
+            format!(
+                "Plantilla \"{}\" aplicada",
+                TEMPLATES[(i as usize).min(3)].0
+            ),
             false,
         );
     });
@@ -1732,6 +1848,26 @@ pub fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn templates_keep_the_key() {
+        let mut s = Script::default();
+        s.steps = vec![tap_step(0, Key(0x51))];
+        apply_template(&mut s, 0);
+        assert_eq!(s.run_mode, RunMode::RepeatWhileHeld);
+        assert!(s.cancel_on_release);
+        assert_eq!(
+            s.steps[0].action,
+            Action::KeyTap {
+                key: Key(0x51),
+                hold_ms: 30
+            }
+        );
+        apply_template(&mut s, 2);
+        assert_eq!(s.run_mode, RunMode::Toggle);
+        apply_template(&mut s, 3);
+        assert!(matches!(s.steps[1].action, Action::Text { .. }));
+    }
 
     #[test]
     fn detects_same_trigger() {

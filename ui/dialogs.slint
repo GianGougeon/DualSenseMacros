@@ -1,7 +1,7 @@
 // Dialogos modales, selector de teclas y avisos flotantes.
 
 import { LineEdit, ListView, Switch } from "std-widgets.slint";
-import { App, Theme, SettingRow, LogRow } from "state.slint";
+import { App, Theme, SettingRow, LogRow, TemplateRow } from "state.slint";
 import { ActionButton, Card, Icon, IconButton, PulseDot } from "widgets.slint";
 import { Controller } from "controller.slint";
 
@@ -178,6 +178,33 @@ export component Dialogs inherits Rectangle {
                     alignment: end;
                     padding-top: 10px;
                     ActionButton { icon: "\u{E73E}"; text: "Listo"; primary: true; clicked => { App.dialog-cancel(); } }
+                }
+            }
+            // 12: plantillas
+            if App.dialog == 12 : VerticalLayout {
+                spacing: 6px;
+                for t[i] in App.templates : Rectangle {
+                    height: tl.preferred-height;
+                    border-radius: 8px;
+                    background: tta.has-hover ? Theme.card-hover : Theme.bg;
+                    border-width: 1px;
+                    border-color: tta.has-hover ? Theme.accent : Theme.border;
+                    animate background, border-color { duration: 140ms; }
+                    tta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { App.apply-template(i); }
+                    }
+                    tl := VerticalLayout {
+                        padding: 12px;
+                        spacing: 2px;
+                        Text { text: t.title; font-size: 13px; font-weight: 600; color: Theme.text; }
+                        Text { text: t.detail; font-size: 12px; color: Theme.text-dim; wrap: word-wrap; }
+                    }
+                }
+                HorizontalLayout {
+                    alignment: end;
+                    padding-top: 8px;
+                    ActionButton { text: "Cancelar"; clicked => { App.dialog-cancel(); } }
                 }
             }
             // 9 / 10: nombre de juego

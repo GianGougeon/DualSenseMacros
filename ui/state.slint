@@ -44,6 +44,12 @@ export struct LogRow {
     text: string,
 }
 
+// Plantilla de pasos lista para usar.
+export struct TemplateRow {
+    title: string,
+    detail: string,
+}
+
 // Una opcion de Ajustes (interruptor con descripcion).
 export struct SettingRow {
     id: string,
@@ -91,6 +97,9 @@ export global App {
     in property <bool> log-open;
     in property <[LogRow]> log;
     callback toggle-simulate(bool);
+    in property <[TemplateRow]> templates;
+    callback open-templates();
+    callback apply-template(int);
     callback toggle-log();
     callback clear-log();
 
