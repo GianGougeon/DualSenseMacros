@@ -1,1 +1,20 @@
+# Compilacion de Rust
 /target
+**/*.rs.bk
+*.pdb
+
+# Editores
+.vscode/
+.idea/
+*.swp
+*~
+
+# Sistema
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# Varios
+*.tmp
+*.log
+.claude/settings.local.json
