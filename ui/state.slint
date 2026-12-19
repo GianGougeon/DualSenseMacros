@@ -72,6 +72,8 @@ export global App {
     in property <bool> conn-ok;
     in property <string> battery;
     in property <string> fg-exe;
+    // Aviso si otro script del mismo juego usa el mismo disparador.
+    in property <string> conflict-text;
     in property <bool> fg-blocked;
     in-out property <bool> macros-enabled: true;
     in property <string> stop-key-name: "F12";

@@ -131,9 +131,11 @@ component GameCard inherits Card {
 }
 
 component ScriptHeader inherits Card {
+    VerticalLayout {
+    padding: 14px;
+    padding-left: 18px;
+    spacing: 10px;
     HorizontalLayout {
-        padding: 14px;
-        padding-left: 18px;
         spacing: 12px;
         Icon {
             text: "\u{E945}";
@@ -183,6 +185,28 @@ component ScriptHeader inherits Card {
             danger: true;
             clicked => { App.ask-delete-script(); }
         }
+    }
+    if App.conflict-text != "" : Rectangle {
+        height: 34px;
+        border-radius: 8px;
+        background: #3a2d12;
+        border-width: 1px;
+        border-color: #ffbe0b55;
+        HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 12px;
+            spacing: 8px;
+            Icon { text: "\u{E7BA}"; color: Theme.pressed; }
+            Text {
+                text: App.conflict-text;
+                font-size: 12px;
+                color: Theme.pressed;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 1;
+            }
+        }
+    }
     }
 }
 

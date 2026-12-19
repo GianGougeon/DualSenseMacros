@@ -142,6 +142,28 @@ struct Ctl {
     log: Rc<VecModel<LogRow>>,
 }
 
+/// Nombres de los otros scripts activos del juego que usan el mismo disparador.
+fn conflicts(scripts: &[Script], si: usize) -> Vec<String> {
+    let me = &scripts[si];
+    scripts
+        .iter()
+        .enumerate()
+        .filter(|(i, s)| *i != si && s.enabled && s.trigger == me.trigger)
+        .map(|(_, s)| s.name.clone())
+        .collect()
+}
+
+fn conflict_text(scripts: &[Script], si: usize) -> String {
+    let others = conflicts(scripts, si);
+    if !scripts[si].enabled || others.is_empty() {
+        return String::new();
+    }
+    format!(
+        "Mismo disparador que {}: se ejecutan los dos a la vez.",
+        others.join(", ")
+    )
+}
+
 fn engine_settings(c: &crate::script::AppConfig) -> engine::EngineSettings {
     engine::EngineSettings {
         estop: c.estop_enabled,
@@ -659,6 +681,7 @@ impl Ctl {
                 total_ms(&s.steps)
             )));
             g.set_running_now(self.running.contains(&key));
+            g.set_conflict_text(ss(conflict_text(&self.lib.games[gi].scripts, si)));
         } else {
             sync_vec(&self.steps, Vec::new());
         }
@@ -1565,4 +1588,25 @@ pub fn run(
     }
 
     ui.run()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_same_trigger() {
+        let mk = |name: &str, enabled: bool| Script {
+            name: name.into(),
+            enabled,
+            ..Default::default()
+        };
+        let mut list = vec![mk("A", true), mk("B", true), mk("C", false)];
+        assert_eq!(conflicts(&list, 0), vec!["B".to_string()]);
+        assert!(conflict_text(&list, 2).is_empty());
+        list[1].trigger = TriggerKind::Release {
+            button: Button::Cross,
+        };
+        assert!(conflict_text(&list, 0).is_empty());
+    }
 }
