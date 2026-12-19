@@ -2,6 +2,7 @@
 name = "dualsense-macros"
 version = "0.1.0"
 edition = "2021"
+rust-version = "1.95"
 description = "Macros de teclado y raton disparadas desde un DualSense (PS5) en PC"
 license = "MIT"
 readme = "README.md"
