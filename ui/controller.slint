@@ -206,6 +206,19 @@ export component Controller inherits Rectangle {
     PadKey { u: root.u; kx: 165; ky: 50; kw: 150; kh: 26; kr: 10; label: "L1"; down: App.pressed[4]; sel: root.sel[4]; interactive: root.interactive; clicked => { root.clicked(4); } }
     PadKey { u: root.u; kx: 685; ky: 50; kw: 150; kh: 26; kr: 10; label: "R1"; down: App.pressed[5]; sel: root.sel[5]; interactive: root.interactive; clicked => { root.clicked(5); } }
     PadKey { u: root.u; kx: 335; ky: 72; kw: 330; kh: 185; kr: 22; light: true; down: App.pressed[13]; sel: root.sel[13]; interactive: root.interactive; clicked => { root.clicked(13); } }
+    // Dedos sobre el touchpad, en vivo.
+    for f in App.touches : Rectangle {
+        x: (335 + f.x * 330) * root.u - self.width / 2;
+        y: (72 + f.y * 185) * root.u - self.height / 2;
+        width: 16px;
+        height: 16px;
+        border-radius: 8px;
+        background: Theme.accent;
+        border-width: 2px;
+        border-color: white;
+        drop-shadow-blur: 8px;
+        drop-shadow-color: Theme.accent;
+    }
     PadKey { u: root.u; kx: 296; ky: 92; kw: 22; kh: 46; kr: 10; down: App.pressed[10]; sel: root.sel[10]; interactive: root.interactive; clicked => { root.clicked(10); } }
     PadKey { u: root.u; kx: 682; ky: 92; kw: 22; kh: 46; kr: 10; down: App.pressed[11]; sel: root.sel[11]; interactive: root.interactive; clicked => { root.clicked(11); } }
     PadKey { u: root.u; kx: 206; ky: 142; kw: 48; kh: 48; kr: 8; symbol: 5; down: App.pressed[15]; sel: root.sel[15]; interactive: root.interactive; clicked => { root.clicked(15); } }

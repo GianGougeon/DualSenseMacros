@@ -5,7 +5,7 @@ use crate::engine::{self, EngineMsg, EngineStatus, RunFlags};
 use crate::hid::Connection;
 use crate::keys::Key;
 use crate::output::MouseButton;
-use crate::pad::{Button, Dir8, PadState, Stick, Trigger};
+use crate::pad::{Button, Dir8, PadState, Stick, TouchGesture, Trigger, TOUCH_H, TOUCH_W};
 use crate::recorder::{self, HookMode, PadEvent, PadInput, PadRecorder, Target};
 use crate::script::{Action, GameMode, Library, RunMode, Script, Step, TriggerKind};
 use crate::tray::{self, TrayEvent};
@@ -147,6 +147,7 @@ struct Ctl {
     /// Estado de "Macros activas" que lee el menu de la bandeja.
     macros_on: Arc<AtomicBool>,
     tray_hint_shown: bool,
+    touches: Rc<VecModel<TouchPoint>>,
 }
 
 /// Nombres de los otros scripts activos del juego que usan el mismo disparador.
@@ -308,6 +309,8 @@ fn trig_index(t: &TriggerKind) -> i32 {
         TriggerKind::Release { .. } => 3,
         TriggerKind::Stick { .. } => 4,
         TriggerKind::Trigger { .. } => 5,
+        TriggerKind::Tap { .. } => 6,
+        TriggerKind::Touch { .. } => 7,
     }
 }
 
@@ -316,7 +319,8 @@ fn primary_button(t: &TriggerKind) -> Button {
         TriggerKind::Combo { buttons } => buttons.last().copied().unwrap_or(Button::Cross),
         TriggerKind::Hold { button, .. }
         | TriggerKind::DoubleTap { button, .. }
-        | TriggerKind::Release { button } => *button,
+        | TriggerKind::Release { button }
+        | TriggerKind::Tap { button, .. } => *button,
         _ => Button::Cross,
     }
 }
@@ -335,6 +339,13 @@ fn make_trigger(kind: i32, b: Button) -> TriggerKind {
             dir: Dir8::Up,
             min_mag: 0.7,
         },
+        6 => TriggerKind::Tap {
+            button: b,
+            max_ms: 250,
+        },
+        7 => TriggerKind::Touch {
+            gesture: TouchGesture::SwipeUp,
+        },
         _ => TriggerKind::Trigger {
             trigger: Trigger::R2,
             threshold: 200,
@@ -347,7 +358,9 @@ fn selected_buttons(t: &TriggerKind) -> Vec<Button> {
         TriggerKind::Combo { buttons } => buttons.clone(),
         TriggerKind::Hold { button, .. }
         | TriggerKind::DoubleTap { button, .. }
-        | TriggerKind::Release { button } => vec![*button],
+        | TriggerKind::Release { button }
+        | TriggerKind::Tap { button, .. } => vec![*button],
+        TriggerKind::Touch { .. } => vec![Button::Touchpad],
         TriggerKind::Stick {
             stick: Stick::Left, ..
         } => vec![Button::L3],
@@ -895,6 +908,13 @@ impl Ctl {
             }
             match &s.trigger {
                 TriggerKind::Hold { ms, .. } => g.set_hold_ms(*ms as i32),
+                TriggerKind::Tap { max_ms, .. } => g.set_tap_ms(*max_ms as i32),
+                TriggerKind::Touch { gesture } => g.set_gesture(
+                    TouchGesture::ALL
+                        .iter()
+                        .position(|x| x == gesture)
+                        .unwrap_or(0) as i32,
+                ),
                 TriggerKind::DoubleTap { max_gap_ms, .. } => g.set_gap_ms(*max_gap_ms as i32),
                 TriggerKind::Stick {
                     stick,
@@ -1079,6 +1099,23 @@ impl Ctl {
         g.set_ry(ry);
         g.set_l2(pad.l2 as f32 / 255.0);
         g.set_r2(pad.r2 as f32 / 255.0);
+        let touches: Vec<TouchPoint> = pad
+            .touch
+            .iter()
+            .flatten()
+            .map(|(x, y)| TouchPoint {
+                x: (*x as f32 / TOUCH_W as f32).clamp(0.0, 1.0),
+                y: (*y as f32 / TOUCH_H as f32).clamp(0.0, 1.0),
+            })
+            .collect();
+        if self.touches.row_count() != touches.len()
+            || touches
+                .iter()
+                .enumerate()
+                .any(|(i, t)| self.touches.row_data(i).as_ref() != Some(t))
+        {
+            self.touches.set_vec(touches);
+        }
         let matching = match self
             .cur()
             .map(|(gi, si)| &self.lib.games[gi].scripts[si].trigger)
@@ -1262,6 +1299,7 @@ pub fn run(
         tray_rx,
         macros_on,
         tray_hint_shown: false,
+        touches: Rc::new(VecModel::default()),
     }));
 
     {
@@ -1273,6 +1311,7 @@ pub fn run(
         g.set_sel_buttons(ModelRc::from(c.selected_buttons.clone()));
         g.set_mapping(ModelRc::from(c.mapping.clone()));
         g.set_settings(ModelRc::from(c.settings.clone()));
+        g.set_touches(ModelRc::from(c.touches.clone()));
         let templates: Vec<TemplateRow> = TEMPLATES
             .iter()
             .map(|(t, d)| TemplateRow {
@@ -1509,7 +1548,9 @@ pub fn run(
             }
             TriggerKind::Hold { button, .. }
             | TriggerKind::DoubleTap { button, .. }
-            | TriggerKind::Release { button } => *button = b,
+            | TriggerKind::Release { button }
+            | TriggerKind::Tap { button, .. } => *button = b,
+            TriggerKind::Touch { .. } => {}
             TriggerKind::Stick { stick, .. } => match b {
                 Button::L3 => *stick = Stick::Left,
                 Button::R3 => *stick = Stick::Right,
@@ -1541,6 +1582,23 @@ pub fn run(
         c.edit(|s| {
             if let TriggerKind::Hold { ms, .. } = &mut s.trigger {
                 *ms = v.max(0) as u32;
+            }
+        });
+    });
+    on!(ui, ctl, on_set_tap_ms, |c, v| {
+        c.edit(|s| {
+            if let TriggerKind::Tap { max_ms, .. } = &mut s.trigger {
+                *max_ms = v.max(50) as u32;
+            }
+        });
+    });
+    on!(ui, ctl, on_set_gesture, |c, v| {
+        let Some(&gst) = TouchGesture::ALL.get(v as usize) else {
+            return;
+        };
+        c.edit(|s| {
+            if let TriggerKind::Touch { gesture } = &mut s.trigger {
+                *gesture = gst;
             }
         });
     });

@@ -129,6 +129,49 @@ impl Stick {
     }
 }
 
+/// Tamano del touchpad en las unidades del reporte.
+pub const TOUCH_W: u16 = 1920;
+pub const TOUCH_H: u16 = 1080;
+
+/// Gesto del touchpad.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum TouchGesture {
+    SwipeUp,
+    SwipeDown,
+    SwipeLeft,
+    SwipeRight,
+    TapLeft,
+    TapRight,
+    ClickLeft,
+    ClickRight,
+}
+
+impl TouchGesture {
+    pub const ALL: [TouchGesture; 8] = [
+        TouchGesture::SwipeUp,
+        TouchGesture::SwipeDown,
+        TouchGesture::SwipeLeft,
+        TouchGesture::SwipeRight,
+        TouchGesture::TapLeft,
+        TouchGesture::TapRight,
+        TouchGesture::ClickLeft,
+        TouchGesture::ClickRight,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            TouchGesture::SwipeUp => "Deslizar arriba",
+            TouchGesture::SwipeDown => "Deslizar abajo",
+            TouchGesture::SwipeLeft => "Deslizar a la izquierda",
+            TouchGesture::SwipeRight => "Deslizar a la derecha",
+            TouchGesture::TapLeft => "Tocar a la izquierda",
+            TouchGesture::TapRight => "Tocar a la derecha",
+            TouchGesture::ClickLeft => "Clic a la izquierda",
+            TouchGesture::ClickRight => "Clic a la derecha",
+        }
+    }
+}
+
 /// Gatillo analogico.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Trigger {
@@ -176,6 +219,8 @@ pub struct PadState {
     pub r2: u8,
     /// Bateria 0-100 si el reporte la trae.
     pub battery: Option<u8>,
+    /// Hasta dos dedos sobre el touchpad (x 0..1919, y 0..1079).
+    pub touch: [Option<(u16, u16)>; 2],
 }
 
 impl Default for PadState {
@@ -189,6 +234,7 @@ impl Default for PadState {
             l2: 0,
             r2: 0,
             battery: None,
+            touch: [None; 2],
         }
     }
 }

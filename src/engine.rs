@@ -4,7 +4,7 @@ use crate::feedback::{Feedback, FeedbackSettings, DEFAULT_LIGHT};
 use crate::hid::OutputState;
 use crate::keys::Key;
 use crate::output::{self, MouseButton};
-use crate::pad::{Button, Buttons, PadState};
+use crate::pad::{Button, Buttons, PadState, TouchGesture, TOUCH_W};
 use crate::script::{Action, GameMode, RunMode, Script, Step, StickMouse, TriggerKind};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -32,10 +32,83 @@ struct TrigState {
     last_tap_at: Option<u64>,
 }
 
+/// Desplazamiento minimo (unidades del touchpad) para que cuente como deslizar.
+const SWIPE_MIN: i32 = 350;
+/// Un toque dura menos que esto y casi no se mueve.
+const TOUCH_TAP_MS: u64 = 250;
+const TOUCH_TAP_MOVE: i32 = 120;
+
+/// Sigue al primer dedo del touchpad y detecta gestos al levantarlo.
+#[derive(Debug, Default, Clone)]
+struct TouchTracker {
+    start: Option<(u16, u16, u64)>,
+    last: (u16, u16),
+    clicked: bool,
+    was_click: bool,
+}
+
+impl TouchTracker {
+    fn update(&mut self, pad: &PadState, now_ms: u64) -> Vec<TouchGesture> {
+        let mut out = Vec::new();
+        let finger = pad.touch[0];
+        let click = pad.buttons.has(Button::Touchpad);
+        if click && !self.was_click {
+            let x = finger.map(|f| f.0).or(self.start.map(|s| s.0)).unwrap_or(0);
+            out.push(if x < TOUCH_W / 2 {
+                TouchGesture::ClickLeft
+            } else {
+                TouchGesture::ClickRight
+            });
+            self.clicked = true;
+        }
+        self.was_click = click;
+        match (finger, self.start) {
+            (Some(p), None) => {
+                self.start = Some((p.0, p.1, now_ms));
+                self.last = p;
+                self.clicked = click;
+            }
+            (Some(p), Some(_)) => self.last = p,
+            (None, Some((sx, sy, t0))) => {
+                let dx = self.last.0 as i32 - sx as i32;
+                let dy = self.last.1 as i32 - sy as i32;
+                let moved = dx.abs().max(dy.abs());
+                // Un clic no cuenta ademas como toque o deslizamiento.
+                if !self.clicked {
+                    if moved >= SWIPE_MIN {
+                        out.push(if dx.abs() > dy.abs() {
+                            if dx > 0 {
+                                TouchGesture::SwipeRight
+                            } else {
+                                TouchGesture::SwipeLeft
+                            }
+                        } else if dy > 0 {
+                            TouchGesture::SwipeDown
+                        } else {
+                            TouchGesture::SwipeUp
+                        });
+                    } else if now_ms.saturating_sub(t0) < TOUCH_TAP_MS && moved < TOUCH_TAP_MOVE {
+                        out.push(if sx < TOUCH_W / 2 {
+                            TouchGesture::TapLeft
+                        } else {
+                            TouchGesture::TapRight
+                        });
+                    }
+                }
+                self.start = None;
+                self.clicked = false;
+            }
+            (None, None) => {}
+        }
+        out
+    }
+}
+
 /// Lleva el estado de cada disparador entre reportes del mando.
 #[derive(Default)]
 pub struct Evaluator {
     states: Vec<TrigState>,
+    touch: TouchTracker,
 }
 
 fn combo_set(t: &TriggerKind) -> Option<Buttons> {
@@ -51,7 +124,10 @@ fn condition(t: &TriggerKind, pad: &PadState, was_held: bool) -> bool {
         TriggerKind::Combo { .. } => combo_set(t).is_some_and(|s| pad.buttons.contains_all(s)),
         TriggerKind::Hold { button, .. }
         | TriggerKind::DoubleTap { button, .. }
-        | TriggerKind::Release { button } => pad.buttons.has(*button),
+        | TriggerKind::Release { button }
+        | TriggerKind::Tap { button, .. } => pad.buttons.has(*button),
+        // Los gestos son eventos, no algo que se mantiene.
+        TriggerKind::Touch { .. } => false,
         TriggerKind::Stick {
             stick,
             dir,
@@ -103,6 +179,7 @@ impl Evaluator {
             .filter(|s| pad.buttons.contains_all(*s))
             .collect();
 
+        let gestures = self.touch.update(pad, now_ms);
         let mut out = Vec::new();
         for (i, t) in triggers.iter().enumerate() {
             let st = &mut self.states[i];
@@ -160,6 +237,25 @@ impl Evaluator {
                 }
                 TriggerKind::Release { .. } => {
                     if falling {
+                        out.push(TrigEvent::Fire(i));
+                    }
+                    continue;
+                }
+                TriggerKind::Tap { max_ms, .. } => {
+                    if rising {
+                        st.press_at = Some(now_ms);
+                    }
+                    if falling {
+                        if let Some(t0) = st.press_at.take() {
+                            if now_ms.saturating_sub(t0) < *max_ms as u64 {
+                                out.push(TrigEvent::Fire(i));
+                            }
+                        }
+                    }
+                    continue;
+                }
+                TriggerKind::Touch { gesture } => {
+                    if gestures.contains(gesture) {
                         out.push(TrigEvent::Fire(i));
                     }
                     continue;
@@ -831,8 +927,11 @@ enum Fired {
 
 fn effective_mode(s: &Script) -> RunMode {
     match (&s.trigger, s.run_mode) {
-        // Soltar no tiene "mantener": se ejecuta una vez.
-        (TriggerKind::Release { .. }, RunMode::RepeatWhileHeld) => RunMode::Once,
+        // Soltar, toque corto y gestos no tienen "mantener": se ejecutan una vez.
+        (
+            TriggerKind::Release { .. } | TriggerKind::Tap { .. } | TriggerKind::Touch { .. },
+            RunMode::RepeatWhileHeld,
+        ) => RunMode::Once,
         (_, m) => m,
     }
 }
@@ -923,6 +1022,79 @@ mod tests {
         TriggerKind::Combo {
             buttons: b.to_vec(),
         }
+    }
+
+    fn finger(x: u16, y: u16) -> PadState {
+        PadState {
+            touch: [Some((x, y)), None],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn tap_and_hold_on_same_button() {
+        let t = [
+            TriggerKind::Tap {
+                button: Button::Square,
+                max_ms: 250,
+            },
+            TriggerKind::Hold {
+                button: Button::Square,
+                ms: 400,
+            },
+        ];
+        let tr: Vec<&TriggerKind> = t.iter().collect();
+        let a = [true, true];
+        let sq = pad(&[Button::Square]);
+        let mut e = Evaluator::default();
+        e.update(&tr, &a, &pad(&[]), 0);
+        // Toque corto: solo el toque.
+        assert!(e.update(&tr, &a, &sq, 10).is_empty());
+        assert_eq!(e.update(&tr, &a, &pad(&[]), 150), vec![TrigEvent::Fire(0)]);
+        // Mantener: dispara el "mantener" y al soltar no hay toque.
+        assert!(e.update(&tr, &a, &sq, 1000).is_empty());
+        assert_eq!(e.update(&tr, &a, &sq, 1400), vec![TrigEvent::Fire(1)]);
+        assert_eq!(e.update(&tr, &a, &pad(&[]), 1500), vec![TrigEvent::End(1)]);
+        // Toque demasiado largo (sin llegar al mantener): nada.
+        e.update(&tr, &a, &sq, 2000);
+        assert!(e.update(&tr, &a, &pad(&[]), 2300).is_empty());
+    }
+
+    #[test]
+    fn touchpad_gestures() {
+        let t = [
+            TriggerKind::Touch {
+                gesture: TouchGesture::SwipeUp,
+            },
+            TriggerKind::Touch {
+                gesture: TouchGesture::TapRight,
+            },
+            TriggerKind::Touch {
+                gesture: TouchGesture::ClickLeft,
+            },
+        ];
+        let tr: Vec<&TriggerKind> = t.iter().collect();
+        let a = [true, true, true];
+        let mut e = Evaluator::default();
+        e.update(&tr, &a, &pad(&[]), 0);
+        // Deslizar hacia arriba.
+        e.update(&tr, &a, &finger(900, 900), 10);
+        e.update(&tr, &a, &finger(920, 600), 60);
+        e.update(&tr, &a, &finger(930, 300), 110);
+        assert_eq!(e.update(&tr, &a, &pad(&[]), 130), vec![TrigEvent::Fire(0)]);
+        // Toque rapido a la derecha.
+        e.update(&tr, &a, &finger(1500, 500), 500);
+        assert_eq!(e.update(&tr, &a, &pad(&[]), 600), vec![TrigEvent::Fire(1)]);
+        // Toque lento: no es un toque.
+        e.update(&tr, &a, &finger(1500, 500), 1000);
+        assert!(e.update(&tr, &a, &pad(&[]), 1400).is_empty());
+        // Clic a la izquierda: dispara el clic y no el toque al levantar el dedo.
+        e.update(&tr, &a, &finger(300, 500), 2000);
+        let mut clicked = finger(300, 500);
+        clicked.buttons = Buttons::from_list(&[Button::Touchpad]);
+        assert_eq!(e.update(&tr, &a, &clicked, 2030), vec![TrigEvent::Fire(2)]);
+        e.update(&tr, &a, &finger(300, 500), 2060);
+        assert!(e.update(&tr, &a, &pad(&[]), 2100).is_empty());
     }
 
     #[test]

@@ -180,7 +180,9 @@ export component Segmented inherits Rectangle {
         height: parent.height - 6px;
         border-radius: 6px;
         background: Theme.accent;
+        opacity: root.current >= 0 ? 1 : 0;
         animate x { duration: 220ms; easing: ease-in-out; }
+        animate opacity { duration: 160ms; }
     }
     for opt[i] in root.options : Rectangle {
         x: 3px + i * root.seg-w;

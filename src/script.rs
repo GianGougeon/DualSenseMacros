@@ -2,7 +2,7 @@
 
 use crate::keys::Key;
 use crate::output::MouseButton;
-use crate::pad::{Button, Dir8, Stick, Trigger};
+use crate::pad::{Button, Dir8, Stick, TouchGesture, Trigger};
 use serde::{Deserialize, Serialize};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -83,6 +83,11 @@ pub enum TriggerKind {
     },
     /// Gatillo analogico pasando un umbral (0..255).
     Trigger { trigger: Trigger, threshold: u8 },
+    /// Toque corto: soltar el boton antes de `max_ms`. Con un "Mantener" mas largo
+    /// del mismo boton, toque y mantener hacen cosas distintas.
+    Tap { button: Button, max_ms: u32 },
+    /// Gesto en el touchpad.
+    Touch { gesture: TouchGesture },
 }
 
 impl Default for TriggerKind {
@@ -114,6 +119,12 @@ impl TriggerKind {
             TriggerKind::Stick { stick, dir, .. } => format!("{} {}", stick.label(), dir.label()),
             TriggerKind::Trigger { trigger, threshold } => {
                 format!("{:?} > {}", trigger, threshold)
+            }
+            TriggerKind::Tap { button, max_ms } => {
+                format!("Toque {} < {} ms", button.label(), max_ms)
+            }
+            TriggerKind::Touch { gesture } => {
+                format!("Touchpad: {}", gesture.label().to_lowercase())
             }
         }
     }

@@ -45,6 +45,12 @@ export struct LogRow {
 }
 
 // Plantilla de pasos lista para usar.
+// Dedo sobre el touchpad (0..1).
+export struct TouchPoint {
+    x: float,
+    y: float,
+}
+
 export struct TemplateRow {
     title: string,
     detail: string,
@@ -138,6 +144,9 @@ export global App {
     in property <[bool]> sel-buttons: [false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false];
     in-out property <int> hold-ms;
     in-out property <int> gap-ms;
+    in property <int> tap-ms: 250;
+    in property <int> gesture;
+    in property <[TouchPoint]> touches;
     in property <bool> stick-right;
     in property <int> stick-dir;
     in property <bool> stick-matching;
@@ -215,6 +224,8 @@ export global App {
     callback clear-combo();
     callback set-hold(int);
     callback set-gap(int);
+    callback set-tap-ms(int);
+    callback set-gesture(int);
     callback set-stick-right(bool);
     callback set-dir(int);
     callback set-mag(float);

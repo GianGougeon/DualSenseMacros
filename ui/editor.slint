@@ -114,7 +114,7 @@ component GameCard inherits Card {
             Label { text: "Ejecutable:"; }
             exe := LineEdit {
                 width: 220px;
-                placeholder-text: "GTA5.exe";
+                placeholder-text: "ej. juego.exe";
                 text <=> App.game-exe;
                 accepted(t) => { App.set-game-exe(t); }
                 edited(t) => { App.set-game-exe(t); }
@@ -367,6 +367,65 @@ component TriggerParams inherits VerticalLayout {
         Text { text: "Al soltar"; font-size: 14px; font-weight: 600; color: Theme.text; }
         Hint { text: "Elegi el boton en el dibujo. Se dispara en el momento en que lo soltas."; }
     }
+    if App.trig-kind == 6 : VerticalLayout {
+        spacing: 10px;
+        Text { text: "Toque corto"; font-size: 14px; font-weight: 600; color: Theme.text; }
+        Hint { text: "Elegi el boton en el dibujo. Se dispara al soltarlo, solo si lo tuviste apretado menos del tiempo indicado."; }
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            Label { text: "Soltar antes de"; }
+            NumField {
+                width: 120px;
+                minimum: 50;
+                maximum: 2000;
+                step: 25;
+                unit: "ms";
+                source: App.tap-ms;
+                edited(v) => { App.set-tap-ms(v); }
+            }
+        }
+        Hint { text: "Combinalo con otro script en \"Mantener\" sobre el mismo boton (con mas tiempo) y el boton hace dos cosas: tocar y mantener."; }
+    }
+    if App.trig-kind == 7 : VerticalLayout {
+        spacing: 10px;
+        Text { text: "Gesto en el touchpad"; font-size: 14px; font-weight: 600; color: Theme.text; }
+        Hint { text: "Se dispara con el primer dedo. El punto azul del dibujo muestra tus dedos en vivo."; }
+        HorizontalLayout {
+            spacing: 10px;
+            alignment: start;
+            Label { text: "Deslizar"; width: 64px; }
+            Segmented {
+                segment-width: 92px;
+                options: ["Arriba", "Abajo", "Izquierda", "Derecha"];
+                current: App.gesture <= 3 ? App.gesture : -1;
+                picked(i) => { App.set-gesture(i); }
+            }
+        }
+        HorizontalLayout {
+            spacing: 10px;
+            alignment: start;
+            Label { text: "Tocar"; width: 64px; }
+            Segmented {
+                segment-width: 92px;
+                options: ["Izquierda", "Derecha"];
+                current: App.gesture == 4 || App.gesture == 5 ? App.gesture - 4 : -1;
+                picked(i) => { App.set-gesture(4 + i); }
+            }
+        }
+        HorizontalLayout {
+            spacing: 10px;
+            alignment: start;
+            Label { text: "Clic"; width: 64px; }
+            Segmented {
+                segment-width: 92px;
+                options: ["Izquierda", "Derecha"];
+                current: App.gesture >= 6 ? App.gesture - 6 : -1;
+                picked(i) => { App.set-gesture(6 + i); }
+            }
+        }
+        Hint { text: "Tocar es apoyar y levantar rapido sin mover el dedo; clic es hundir el touchpad. Cada lado es la mitad del touchpad."; }
+    }
     if App.trig-kind == 4 : VerticalLayout {
         spacing: 10px;
         Text { text: "Direccion de stick"; font-size: 14px; font-weight: 600; color: Theme.text; }
@@ -439,9 +498,11 @@ component TriggerCard inherits Card {
             subtitle: App.trig-desc;
         }
         Segmented {
-            options: ["Combinacion", "Mantener", "Doble toque", "Al soltar", "Stick", "Gatillo"];
-            current: App.trig-kind;
-            picked(i) => { App.set-trig-kind(i); }
+            options: ["Combinacion", "Mantener", "Doble toque", "Al soltar", "Toque corto", "Stick", "Gatillo", "Touchpad"];
+            // El orden visual no coincide con el indice interno (Toque corto = 6, Touchpad = 7).
+            property <[int]> order: [0, 1, 2, 3, 6, 4, 5, 7];
+            current: App.trig-kind == 6 ? 4 : App.trig-kind == 4 ? 5 : App.trig-kind == 5 ? 6 : App.trig-kind;
+            picked(i) => { App.set-trig-kind(self.order[i]); }
         }
         HorizontalLayout {
             spacing: 20px;

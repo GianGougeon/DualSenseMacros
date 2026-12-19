@@ -138,6 +138,15 @@ fn parse_full(buf: &[u8], o: usize) -> Option<PadState> {
         return None;
     }
     let battery = buf.get(o + 52).map(|st| ((st & 0x0F).min(10)) * 10);
+    let touch_at = |p: usize| -> Option<(u16, u16)> {
+        let t = buf.get(p..p + 4)?;
+        if t[0] & 0x80 != 0 {
+            return None; // sin dedo
+        }
+        let x = t[1] as u16 | ((t[2] as u16 & 0x0F) << 8);
+        let y = (t[2] as u16 >> 4) | ((t[3] as u16) << 4);
+        Some((x, y))
+    };
     Some(PadState {
         lx: buf[o],
         ly: buf[o + 1],
@@ -147,6 +156,7 @@ fn parse_full(buf: &[u8], o: usize) -> Option<PadState> {
         r2: buf[o + 5],
         buttons: decode_buttons(buf[o + 7], buf[o + 8], buf[o + 9]),
         battery,
+        touch: [touch_at(o + 32), touch_at(o + 36)],
     })
 }
 
@@ -164,6 +174,7 @@ fn parse_bt_basic(buf: &[u8]) -> Option<PadState> {
         l2: buf[8],
         r2: buf[9],
         battery: None,
+        touch: [None; 2],
     })
 }
 
@@ -449,6 +460,12 @@ mod tests {
         r[9] = 0x01 | 0x08; // L1 + R2
         r[10] = 0x01; // PS
         r[53] = 0x07; // bateria 70%
+        r[33] = 0x80; // dedo 1: sin toque
+                      // Dedo 2 en x=1500 (0x5DC), y=600 (0x258)
+        r[37] = 0x01;
+        r[38] = 0xDC;
+        r[39] = 0x85;
+        r[40] = 0x25;
         r
     }
 
@@ -465,6 +482,7 @@ mod tests {
             vec![Button::Cross, Button::L1, Button::R2, Button::Ps]
         );
         assert_eq!(s.battery, Some(70));
+        assert_eq!(s.touch, [None, Some((1500, 600))]);
     }
 
     #[test]
