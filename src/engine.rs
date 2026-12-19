@@ -3,7 +3,7 @@
 use crate::keys::Key;
 use crate::output::{self, MouseButton};
 use crate::pad::{Button, Buttons, PadState};
-use crate::script::{Action, GameMode, RunMode, Script, Step, TriggerKind};
+use crate::script::{Action, GameMode, RunMode, Script, Step, StickMouse, TriggerKind};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
@@ -596,7 +596,42 @@ pub enum EngineMsg {
     /// Pausa los disparos (por ejemplo mientras se graba el mando).
     Paused(bool),
     Settings(EngineSettings),
+    /// Juegos que usan un stick como raton.
+    StickMice(Vec<GameStickMouse>),
     StopAll,
+}
+
+/// Configuracion de stick como raton de un juego, con lo necesario para saber si esta activo.
+#[derive(Clone, Debug)]
+pub struct GameStickMouse {
+    pub game_mode: GameMode,
+    pub game_exe: String,
+    pub cfg: StickMouse,
+}
+
+fn game_is_active(mode: GameMode, exe: &str, enabled: bool, paused: bool, fg_exe: &str) -> bool {
+    enabled
+        && !paused
+        && match mode {
+            GameMode::Always => true,
+            GameMode::Off => false,
+            GameMode::Foreground => {
+                !exe.trim().is_empty() && exe.trim().eq_ignore_ascii_case(fg_exe)
+            }
+        }
+}
+
+/// Velocidad del cursor (px/s) para una posicion del stick (x, y en -1..1, y hacia arriba).
+pub fn stick_velocity(x: f32, y: f32, cfg: &StickMouse) -> (f32, f32) {
+    let mag = (x * x + y * y).sqrt();
+    let dz = cfg.deadzone.clamp(0.0, 0.95);
+    if mag <= dz || mag == 0.0 {
+        return (0.0, 0.0);
+    }
+    let norm = ((mag.min(1.0) - dz) / (1.0 - dz)).clamp(0.0, 1.0);
+    let speed = cfg.speed.max(0.0) * norm.powf(cfg.curve.max(0.5));
+    // En pantalla la Y crece hacia abajo.
+    (x / mag * speed, -y / mag * speed)
 }
 
 /// Estado visible para la interfaz.
@@ -642,6 +677,9 @@ fn engine_loop(rx: Receiver<EngineMsg>, status: Arc<Mutex<EngineStatus>>, mut en
     let mut settings = EngineSettings::default();
     let mut estop = EstopDetector::default();
     let mut runs: HashMap<String, RunFlags> = HashMap::new();
+    let mut mice: Vec<GameStickMouse> = Vec::new();
+    let mut last_mouse = Instant::now();
+    let mut acc = (0.0f32, 0.0f32);
 
     loop {
         let msg = rx.recv_timeout(Duration::from_millis(5));
@@ -656,6 +694,7 @@ fn engine_loop(rx: Receiver<EngineMsg>, status: Arc<Mutex<EngineStatus>>, mut en
             Ok(EngineMsg::Enabled(e)) => enabled = e,
             Ok(EngineMsg::Paused(p)) => paused = p,
             Ok(EngineMsg::Settings(s)) => settings = s,
+            Ok(EngineMsg::StickMice(m)) => mice = m,
             Ok(EngineMsg::StopAll) => {
                 for r in runs.values() {
                     r.cancel.store(true, Ordering::Relaxed);
@@ -674,6 +713,33 @@ fn engine_loop(rx: Receiver<EngineMsg>, status: Arc<Mutex<EngineStatus>>, mut en
                 st.estops += 1;
             }
             push_log(&status, "Mando", "Parada de emergencia".into());
+        }
+
+        // Stick como raton: el primer juego activo que lo tenga encendido.
+        let dt = last_mouse.elapsed().as_secs_f32().min(0.05);
+        last_mouse = Instant::now();
+        let mouse_cfg = mice
+            .iter()
+            .find(|m| {
+                m.cfg.enabled && game_is_active(m.game_mode, &m.game_exe, enabled, paused, &fg)
+            })
+            .map(|m| m.cfg);
+        match mouse_cfg {
+            Some(cfg) => {
+                let (x, y) = pad.stick(cfg.stick);
+                let (vx, vy) = stick_velocity(x, y, &cfg);
+                acc.0 += vx * dt;
+                acc.1 += vy * dt;
+                let (dx, dy) = (acc.0.trunc() as i32, acc.1.trunc() as i32);
+                if dx != 0 || dy != 0 {
+                    acc.0 -= dx as f32;
+                    acc.1 -= dy as f32;
+                    if !settings.simulate {
+                        output::mouse_move(dx, dy);
+                    }
+                }
+            }
+            None => acc = (0.0, 0.0),
         }
 
         let active: Vec<bool> = scripts
@@ -766,6 +832,17 @@ pub fn send_scripts(tx: &Sender<EngineMsg>, lib: &crate::script::Library) {
         })
         .collect();
     let _ = tx.send(EngineMsg::Scripts(list));
+    let mice = lib
+        .games
+        .iter()
+        .filter(|g| g.config.stick_mouse.enabled)
+        .map(|g| GameStickMouse {
+            game_mode: g.config.mode,
+            game_exe: g.config.exe.clone(),
+            cfg: g.config.stick_mouse,
+        })
+        .collect();
+    let _ = tx.send(EngineMsg::StickMice(mice));
 }
 
 #[cfg(test)]
@@ -1044,6 +1121,26 @@ mod tests {
             .filter(|e| e.ends_with('v'))
             .collect();
         assert_eq!(downs, vec!["Av", "Av", "Bv", "Av", "Av", "Bv"]);
+    }
+
+    #[test]
+    fn stick_mouse_curve() {
+        let cfg = StickMouse {
+            enabled: true,
+            speed: 1000.0,
+            deadzone: 0.1,
+            curve: 2.0,
+            ..Default::default()
+        };
+        assert_eq!(stick_velocity(0.05, 0.05, &cfg), (0.0, 0.0));
+        let (vx, vy) = stick_velocity(1.0, 0.0, &cfg);
+        assert!((vx - 1000.0).abs() < 0.01 && vy.abs() < 0.01);
+        // Arriba en el stick = arriba en pantalla (y negativa).
+        let (_, vy) = stick_velocity(0.0, 1.0, &cfg);
+        assert!(vy < -999.0);
+        // A media inclinacion la curva cuadratica da menos de la mitad.
+        let (vx, _) = stick_velocity(0.55, 0.0, &cfg);
+        assert!(vx > 200.0 && vx < 300.0, "{vx}");
     }
 
     #[test]

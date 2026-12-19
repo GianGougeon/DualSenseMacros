@@ -629,6 +629,20 @@ impl Ctl {
         }
     }
 
+    /// Modifica la configuracion del juego seleccionado y la guarda si cambio.
+    fn edit_game(&mut self, f: impl FnOnce(&mut crate::script::GameConfig)) {
+        let Some(gi) = self.sel_game.filter(|g| *g < self.lib.games.len()) else {
+            return;
+        };
+        let before = self.lib.games[gi].config.clone();
+        f(&mut self.lib.games[gi].config);
+        if self.lib.games[gi].config != before {
+            let r = self.lib.save_game_config(gi);
+            self.report(r);
+            self.sync_engine();
+        }
+    }
+
     fn edit_step(&mut self, i: usize, f: impl FnOnce(&mut Step)) {
         self.edit(|s| {
             if let Some(st) = s.steps.get_mut(i) {
@@ -779,6 +793,18 @@ impl Ctl {
                 g.set_game_exe(ss(&gm.config.exe));
             }
             g.set_game_active_now(self.game_active(gi));
+            let sm = &gm.config.stick_mouse;
+            g.set_sm_on(sm.enabled);
+            g.set_sm_right(sm.stick == Stick::Right);
+            g.set_sm_speed(sm.speed.round() as i32);
+            g.set_sm_dead((sm.deadzone * 100.0).round() as i32);
+            g.set_sm_curve(if sm.curve < 1.5 {
+                0
+            } else if sm.curve < 2.5 {
+                1
+            } else {
+                2
+            });
             g.set_detect_text(match self.detect {
                 Some((dg, t)) if dg == gi => ss(format!(
                     "Cambia al juego... {:.0}",
@@ -1365,6 +1391,21 @@ pub fn run(
             c.report(r);
             c.sync_engine();
         }
+    });
+    on!(ui, ctl, on_set_sm_on, |c, on| {
+        c.edit_game(|g| g.stick_mouse.enabled = on);
+    });
+    on!(ui, ctl, on_set_sm_right, |c, right| {
+        c.edit_game(|g| g.stick_mouse.stick = if right { Stick::Right } else { Stick::Left });
+    });
+    on!(ui, ctl, on_set_sm_speed, |c, v| {
+        c.edit_game(|g| g.stick_mouse.speed = v.clamp(50, 10000) as f32);
+    });
+    on!(ui, ctl, on_set_sm_dead, |c, v| {
+        c.edit_game(|g| g.stick_mouse.deadzone = v.clamp(0, 90) as f32 / 100.0);
+    });
+    on!(ui, ctl, on_set_sm_curve, |c, v| {
+        c.edit_game(|g| g.stick_mouse.curve = [1.0, 2.0, 3.0][(v as usize).min(2)]);
     });
     on!(ui, ctl, on_detect_exe, |c| {
         if let Some(gi) = c.sel_game {

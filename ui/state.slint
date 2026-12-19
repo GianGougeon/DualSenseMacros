@@ -112,6 +112,17 @@ export global App {
     in property <int> game-mode;
     in-out property <string> game-exe;
     in property <bool> game-active-now;
+    // Stick como raton del juego
+    in property <bool> sm-on;
+    in property <bool> sm-right;
+    in property <int> sm-speed;
+    in property <int> sm-dead;
+    in property <int> sm-curve;
+    callback set-sm-on(bool);
+    callback set-sm-right(bool);
+    callback set-sm-speed(int);
+    callback set-sm-dead(int);
+    callback set-sm-curve(int);
     in property <string> detect-text;
 
     // Script seleccionado

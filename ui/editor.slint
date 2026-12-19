@@ -127,6 +127,46 @@ component GameCard inherits Card {
             }
             Rectangle { horizontal-stretch: 1; }
         }
+        HorizontalLayout {
+            spacing: 12px;
+            Switch {
+                text: "Stick como raton";
+                checked: App.sm-on;
+                toggled => { App.set-sm-on(self.checked); }
+            }
+            if App.sm-on : Segmented {
+                segment-width: 90px;
+                options: ["Izquierdo", "Derecho"];
+                current: App.sm-right ? 1 : 0;
+                picked(i) => { App.set-sm-right(i == 1); }
+            }
+            if App.sm-on : NumField {
+                y: (parent.height - self.height) / 2;
+                width: 112px;
+                minimum: 100;
+                maximum: 8000;
+                step: 100;
+                unit: "px/s";
+                source: App.sm-speed;
+                edited(v) => { App.set-sm-speed(v); }
+            }
+            if App.sm-on : NumField {
+                y: (parent.height - self.height) / 2;
+                width: 104px;
+                minimum: 0;
+                maximum: 60;
+                unit: "% muerta";
+                source: App.sm-dead;
+                edited(v) => { App.set-sm-dead(v); }
+            }
+            if App.sm-on : Segmented {
+                segment-width: 82px;
+                options: ["Lineal", "Suave", "Muy suave"];
+                current: App.sm-curve;
+                picked(i) => { App.set-sm-curve(i); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+        }
     }
 }
 
