@@ -1,0 +1,240 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640">
+  <!-- Banner de DualSense Macros. Fuente de docs/banner.png (se exporta a 1280x640). -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#070b17"/>
+      <stop offset="0.55" stop-color="#0b1226"/>
+      <stop offset="1" stop-color="#120c26"/>
+    </linearGradient>
+    <radialGradient id="glowBlue" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#2f7bff" stop-opacity="0.45"/>
+      <stop offset="1" stop-color="#2f7bff" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowViolet" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#9b5cff" stop-opacity="0.38"/>
+      <stop offset="1" stop-color="#9b5cff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="neon" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#38e1ff"/>
+      <stop offset="0.5" stop-color="#4d8dff"/>
+      <stop offset="1" stop-color="#b46bff"/>
+    </linearGradient>
+    <linearGradient id="neonH" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#38e1ff"/>
+      <stop offset="1" stop-color="#b46bff"/>
+    </linearGradient>
+    <linearGradient id="flowFade" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#38e1ff" stop-opacity="0.9"/>
+      <stop offset="1" stop-color="#b46bff" stop-opacity="0.15"/>
+    </linearGradient>
+    <linearGradient id="body" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1a2240"/>
+      <stop offset="1" stop-color="#0a0e1c"/>
+    </linearGradient>
+    <linearGradient id="pad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1d2a52"/>
+      <stop offset="1" stop-color="#10172e"/>
+    </linearGradient>
+    <linearGradient id="title" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#bcd3ff"/>
+    </linearGradient>
+    <linearGradient id="key" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#26314f"/>
+      <stop offset="1" stop-color="#121830"/>
+    </linearGradient>
+    <filter id="glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="6" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <filter id="softGlow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="3" result="b"/>
+      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <filter id="titleGlow" x="-10%" y="-40%" width="120%" height="180%">
+      <feGaussianBlur stdDeviation="10" result="b"/>
+      <feColorMatrix in="b" type="matrix" values="0 0 0 0 0.25  0 0 0 0 0.55  0 0 0 0 1  0 0 0 0.75 0" result="c"/>
+      <feMerge><feMergeNode in="c"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+    <pattern id="dots" width="28" height="28" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1.1" fill="#3b4f86" fill-opacity="0.35"/>
+    </pattern>
+    <g id="cap">
+      <rect x="0" y="4" width="56" height="52" rx="10" fill="#070b17" opacity="0.6"/>
+      <rect x="0" y="0" width="56" height="52" rx="10" fill="url(#key)" stroke="#5b7bd6" stroke-opacity="0.55" stroke-width="1.5"/>
+      <rect x="6" y="5" width="44" height="36" rx="7" fill="#2b3760" fill-opacity="0.55"/>
+    </g>
+  </defs>
+
+  <!-- Fondo -->
+  <rect width="1280" height="640" fill="url(#bg)"/>
+  <rect width="1280" height="640" fill="url(#dots)"/>
+  <ellipse cx="880" cy="330" rx="420" ry="300" fill="url(#glowBlue)"/>
+  <ellipse cx="1120" cy="420" rx="300" ry="240" fill="url(#glowViolet)"/>
+  <ellipse cx="200" cy="120" rx="320" ry="180" fill="url(#glowBlue)" opacity="0.35"/>
+
+  <!-- Pistas de circuito -->
+  <g fill="none" stroke="#3a5aa8" stroke-opacity="0.35" stroke-width="1.5">
+    <path d="M0 470 H120 L150 500 H300"/>
+    <path d="M0 500 H90 L120 530 H230 L250 550"/>
+    <path d="M1280 90 H1180 L1150 120 H1060"/>
+    <path d="M1280 120 H1200 L1180 140 H1120"/>
+    <path d="M640 640 V600 L670 570 H760"/>
+    <path d="M30 0 V40 L60 70 H180"/>
+  </g>
+  <g fill="#4d8dff" fill-opacity="0.6">
+    <circle cx="300" cy="500" r="3.5"/><circle cx="250" cy="550" r="3.5"/>
+    <circle cx="1060" cy="120" r="3.5"/><circle cx="1120" cy="140" r="3.5"/>
+    <circle cx="760" cy="570" r="3.5"/><circle cx="180" cy="70" r="3.5"/>
+  </g>
+
+  <!-- Chips superiores -->
+  <g font-family="Segoe UI Variable Text, Segoe UI, sans-serif" font-size="15" fill="#dbe6ff">
+    <g transform="translate(48 34)">
+      <rect width="150" height="34" rx="9" fill="#0f1730" stroke="#3a5aa8" stroke-opacity="0.8"/>
+      <g transform="translate(14 10)" fill="#4da3ff">
+        <rect width="6.5" height="6.5"/><rect x="7.5" width="6.5" height="6.5"/>
+        <rect y="7.5" width="6.5" height="6.5"/><rect x="7.5" y="7.5" width="6.5" height="6.5"/>
+      </g>
+      <text x="38" y="22">Windows 10/11</text>
+    </g>
+    <g transform="translate(878 34)">
+      <rect width="160" height="34" rx="9" fill="#0f1730" stroke="#3a5aa8" stroke-opacity="0.8"/>
+      <g transform="translate(22 17)" fill="none" stroke="#ffb27a" stroke-width="2">
+        <circle r="8"/><circle r="3" fill="#ffb27a" stroke="none"/>
+      </g>
+      <text x="40" y="22">Hecho en Rust</text>
+    </g>
+    <g transform="translate(1050 34)">
+      <rect width="182" height="34" rx="9" fill="#0f1730" stroke="#3a5aa8" stroke-opacity="0.8"/>
+      <g transform="translate(14 9)" fill="none" stroke="#dbe6ff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M5 4 L1 8 L5 12"/><path d="M11 4 L15 8 L11 12"/>
+      </g>
+      <text x="38" y="22">Código abierto · MIT</text>
+    </g>
+  </g>
+
+  <!-- Titulo -->
+  <g font-family="Segoe UI Black, Segoe UI, sans-serif">
+    <text x="48" y="176" font-size="74" font-weight="900" letter-spacing="2" fill="url(#title)" filter="url(#titleGlow)">DUALSENSE</text>
+    <text x="48" y="254" font-size="74" font-weight="900" letter-spacing="2" fill="url(#title)" filter="url(#titleGlow)">MACROS</text>
+  </g>
+  <rect x="50" y="274" width="120" height="4" rx="2" fill="url(#neonH)" filter="url(#softGlow)"/>
+  <text x="48" y="318" font-family="Segoe UI Variable Text, Segoe UI, sans-serif" font-size="22" fill="#b9c7e8">Macros de teclado y ratón disparadas</text>
+  <text x="48" y="347" font-family="Segoe UI Variable Text, Segoe UI, sans-serif" font-size="22" fill="#b9c7e8">desde tu mando DualSense en PC</text>
+
+  <!-- Chips de funciones -->
+  <g font-family="Segoe UI Variable Text, Segoe UI, sans-serif" font-size="15" fill="#e6edff">
+    <g transform="translate(48 378)">
+      <rect width="252" height="36" rx="10" fill="#121b38" stroke="#4d8dff" stroke-opacity="0.55"/>
+      <text x="16" y="23">Lectura directa · USB y Bluetooth</text>
+    </g>
+    <g transform="translate(312 378)">
+      <rect width="196" height="36" rx="10" fill="#121b38" stroke="#4d8dff" stroke-opacity="0.55"/>
+      <text x="16" y="23">Scripts por juego (.json)</text>
+    </g>
+  </g>
+
+  <!-- Flujos del mando hacia las teclas -->
+  <g fill="none" stroke-linecap="round" filter="url(#softGlow)">
+    <path d="M1010 250 C1060 210 1090 170 1140 150" stroke="url(#flowFade)" stroke-width="2.5"/>
+    <path d="M1020 300 C1080 290 1120 250 1170 250" stroke="url(#flowFade)" stroke-width="2.5"/>
+    <path d="M1010 350 C1070 370 1110 360 1160 350" stroke="url(#flowFade)" stroke-width="2.5"/>
+    <path d="M990 400 C1040 450 1080 470 1120 460" stroke="url(#flowFade)" stroke-width="2.5"/>
+    <path d="M760 240 C720 190 690 170 650 160" stroke="#38e1ff" stroke-opacity="0.25" stroke-width="2"/>
+    <path d="M940 420 C960 480 980 510 1010 530" stroke="url(#flowFade)" stroke-width="2"/>
+  </g>
+  <g fill="#7fe8ff" filter="url(#softGlow)">
+    <circle cx="1100" cy="172" r="3"/><circle cx="1120" cy="252" r="3"/>
+    <circle cx="1095" cy="362" r="3"/><circle cx="1070" cy="462" r="3"/>
+    <circle cx="985" cy="508" r="2.5"/>
+  </g>
+
+  <!-- Mando (dibujo propio, generico) -->
+  <g transform="translate(560 168) rotate(-6 220 150)">
+    <path d="M70 40 C120 18 320 18 370 40 C410 55 430 92 440 150 C455 230 472 292 430 302 C395 311 370 272 345 238 C322 206 300 202 220 202 C140 202 118 206 95 238 C70 272 45 311 10 302 C-32 292 -15 230 0 150 C10 92 30 55 70 40 Z"
+          fill="url(#body)" stroke="url(#neon)" stroke-width="3.5" filter="url(#glow)"/>
+    <!-- Touchpad y barra de luz -->
+    <rect x="150" y="38" width="140" height="84" rx="14" fill="url(#pad)" stroke="#5b7bd6" stroke-opacity="0.6" stroke-width="1.5"/>
+    <path d="M146 46 V112" stroke="#38e1ff" stroke-width="3" stroke-linecap="round" filter="url(#softGlow)"/>
+    <path d="M294 46 V112" stroke="#b46bff" stroke-width="3" stroke-linecap="round" filter="url(#softGlow)"/>
+    <!-- Cruceta -->
+    <g fill="#1b2546" stroke="#6f8fe0" stroke-opacity="0.7" stroke-width="1.5">
+      <rect x="83" y="82" width="22" height="26" rx="5"/>
+      <rect x="83" y="132" width="22" height="26" rx="5"/>
+      <rect x="57" y="109" width="26" height="22" rx="5"/>
+      <rect x="105" y="109" width="26" height="22" rx="5"/>
+    </g>
+    <!-- Botones de accion (formas genericas) -->
+    <g fill="#141c38" stroke="#6f8fe0" stroke-opacity="0.75" stroke-width="1.5">
+      <circle cx="350" cy="90" r="15"/><circle cx="380" cy="120" r="15"/>
+      <circle cx="350" cy="150" r="15"/><circle cx="320" cy="120" r="15"/>
+    </g>
+    <g fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" filter="url(#softGlow)">
+      <path d="M350 82 L357 95 H343 Z" stroke="#4ee6b3"/>
+      <circle cx="380" cy="120" r="6" stroke="#ff6b8a"/>
+      <path d="M345 145 L355 155 M355 145 L345 155" stroke="#7fb0ff"/>
+      <rect x="314.5" y="114.5" width="11" height="11" rx="1.5" stroke="#ff8ad8"/>
+    </g>
+    <!-- Sticks -->
+    <g>
+      <circle cx="162" cy="168" r="31" fill="#0d1328" stroke="#3d5296" stroke-width="2"/>
+      <circle cx="162" cy="168" r="21" fill="#1b2546" stroke="#6f8fe0" stroke-opacity="0.7" stroke-width="1.5"/>
+      <circle cx="278" cy="168" r="31" fill="#0d1328" stroke="#3d5296" stroke-width="2"/>
+      <circle cx="278" cy="168" r="21" fill="#1b2546" stroke="#6f8fe0" stroke-opacity="0.7" stroke-width="1.5"/>
+    </g>
+    <!-- Boton central y gatillos -->
+    <circle cx="220" cy="160" r="8" fill="#1b2546" stroke="#6f8fe0" stroke-opacity="0.7"/>
+    <path d="M60 36 C80 14 120 10 135 22" fill="none" stroke="url(#neon)" stroke-width="5" stroke-linecap="round" filter="url(#softGlow)"/>
+    <path d="M380 36 C360 14 320 10 305 22" fill="none" stroke="url(#neon)" stroke-width="5" stroke-linecap="round" filter="url(#softGlow)"/>
+  </g>
+
+  <!-- Teclas flotando -->
+  <g font-family="Segoe UI Variable Text, Segoe UI, sans-serif" font-weight="600" fill="#e8efff" text-anchor="middle">
+    <g transform="translate(1146 118) rotate(-8)"><use href="#cap"/><text x="28" y="31" font-size="20">Q</text></g>
+    <g transform="translate(1176 222) rotate(6)"><use href="#cap"/><text x="28" y="31" font-size="20">W</text></g>
+    <g transform="translate(1166 330) rotate(-4)">
+      <rect x="0" y="4" width="86" height="52" rx="10" fill="#070b17" opacity="0.6"/>
+      <rect width="86" height="52" rx="10" fill="url(#key)" stroke="#5b7bd6" stroke-opacity="0.55" stroke-width="1.5"/>
+      <rect x="6" y="5" width="74" height="36" rx="7" fill="#2b3760" fill-opacity="0.55"/>
+      <text x="43" y="30" font-size="16">Shift</text>
+    </g>
+    <g transform="translate(1124 440) rotate(5)">
+      <rect x="0" y="4" width="120" height="48" rx="10" fill="#070b17" opacity="0.6"/>
+      <rect width="120" height="48" rx="10" fill="url(#key)" stroke="#5b7bd6" stroke-opacity="0.55" stroke-width="1.5"/>
+      <rect x="6" y="5" width="108" height="32" rx="7" fill="#2b3760" fill-opacity="0.55"/>
+      <text x="60" y="27" font-size="15">Space</text>
+    </g>
+    <g transform="translate(1010 520) rotate(-10) scale(0.8)"><use href="#cap"/><text x="28" y="31" font-size="20">E</text></g>
+    <g transform="translate(598 128) rotate(-12) scale(0.72)" opacity="0.7"><use href="#cap"/><text x="28" y="31" font-size="20">K</text></g>
+  </g>
+  <!-- Cursor -->
+  <g transform="translate(1214 520) rotate(-8)" filter="url(#softGlow)">
+    <path d="M0 0 L0 34 L9 26 L15 40 L21 37 L15 24 L27 24 Z" fill="#e8efff" stroke="#4d8dff" stroke-width="2" stroke-linejoin="round"/>
+  </g>
+
+  <!-- Barra inferior -->
+  <rect x="0" y="566" width="1280" height="74" fill="#060a14" fill-opacity="0.65"/>
+  <rect x="0" y="566" width="1280" height="1.5" fill="url(#neonH)" opacity="0.6"/>
+  <g font-family="Segoe UI Variable Text, Segoe UI, sans-serif" font-size="15" fill="#d6e0fa">
+    <g transform="translate(150 586)">
+      <rect width="222" height="34" rx="9" fill="#0f1730" stroke="#3a5aa8" stroke-opacity="0.8"/>
+      <text x="111" y="22" text-anchor="middle">Combos, toques y gestos</text>
+    </g>
+    <circle cx="390" cy="603" r="3" fill="#4d8dff"/>
+    <g transform="translate(408 586)">
+      <rect width="210" height="34" rx="9" fill="#0f1730" stroke="#3a5aa8" stroke-opacity="0.8"/>
+      <text x="105" y="22" text-anchor="middle">Editor visual en vivo</text>
+    </g>
+    <circle cx="636" cy="603" r="3" fill="#4d8dff"/>
+    <g transform="translate(654 586)">
+      <rect width="196" height="34" rx="9" fill="#0f1730" stroke="#3a5aa8" stroke-opacity="0.8"/>
+      <text x="98" y="22" text-anchor="middle">Luz y vibración</text>
+    </g>
+    <circle cx="868" cy="603" r="3" fill="#4d8dff"/>
+    <g transform="translate(886 586)">
+      <rect width="244" height="34" rx="9" fill="#0f1730" stroke="#3a5aa8" stroke-opacity="0.8"/>
+      <text x="122" y="22" text-anchor="middle">Se activa solo con cada juego</text>
+    </g>
+  </g>
+</svg>

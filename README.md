@@ -1,5 +1,7 @@
 # DualSense Macros
 
+![DualSense Macros: macros de teclado y ratón disparadas desde tu mando DualSense en PC](docs/banner.png)
+
 Macros de teclado y ratón disparadas desde un mando **DualSense (PS5)** en PC.
 Elegís una combinación de botones, un stick o un gatillo, y la app manda una
 secuencia de teclas con tiempos exactos. Los scripts se organizan por juego y
