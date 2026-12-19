@@ -5,7 +5,7 @@ import { App, Theme, TreeRow, StepRow, MapRow, SettingRow, LogRow, TemplateRow, 
 import { ActionButton, Icon, IconButton, PulseDot } from "widgets.slint";
 import { Sidebar } from "sidebar.slint";
 import { Editor } from "editor.slint";
-import { Dialogs, KeyPicker, LogPanel, Toast } from "dialogs.slint";
+import { Dialogs, KeyPicker, LogPanel, Toast, UndoBar } from "dialogs.slint";
 
 export { App, Theme, TreeRow, StepRow, MapRow, SettingRow, LogRow, TemplateRow, TouchPoint }
 
@@ -192,9 +192,15 @@ export component AppWindow inherits Window {
         width: 100%;
         height: 100%;
     }
+    UndoBar {
+        x: (parent.width - self.width) / 2;
+        y: parent.height - self.height - (App.undo-visible ? 24px : -60px);
+        animate y { duration: 280ms; easing: ease-out; }
+    }
     Toast {
         x: (parent.width - self.width) / 2;
-        y: parent.height - self.height - (App.toast-visible ? 24px : 6px);
+        // Si esta la barra de deshacer, el aviso aparece arriba de ella.
+        y: parent.height - self.height - (App.toast-visible ? 24px : 6px) - (App.undo-visible ? 60px : 0px);
         animate y { duration: 260ms; easing: ease-out; }
     }
 }

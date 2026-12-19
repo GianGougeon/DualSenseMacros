@@ -7,7 +7,7 @@ use crate::keys::Key;
 use crate::output::MouseButton;
 use crate::pad::{Button, Dir8, PadState, Stick, TouchGesture, Trigger, TOUCH_H, TOUCH_W};
 use crate::recorder::{self, HookMode, PadEvent, PadInput, PadRecorder, Target};
-use crate::script::{Action, GameMode, Library, RunMode, Script, Step, TriggerKind};
+use crate::script::{Action, GameMode, Library, RunMode, Script, Step, Trashed, TriggerKind};
 use crate::tray::{self, TrayEvent};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use std::cell::RefCell;
@@ -128,6 +128,8 @@ struct Ctl {
     opt_mouse: bool,
     opt_moves: bool,
     toast: Option<(String, bool, Instant)>,
+    /// Borrados recientes que se pueden deshacer (el ultimo al final).
+    undo: Vec<(Trashed, Instant)>,
     running: HashSet<String>,
     estops_seen: u64,
     log_seen: u64,
@@ -171,6 +173,10 @@ fn conflict_text(scripts: &[Script], si: usize) -> String {
         others.join(", ")
     )
 }
+
+/// Cuanto tiempo se ofrece "Deshacer" despues de borrar un juego o un script.
+/// (Lo borrado igual queda 7 dias en la carpeta .papelera.)
+const UNDO_TIME: Duration = Duration::from_secs(60);
 
 /// Colores de la barra de luz que se pueden elegir (mismo orden que `App.light-colors`).
 const LIGHT_PRESETS: [[u8; 3]; 8] = [
@@ -976,7 +982,7 @@ impl Ctl {
             Dialog::Confirm(Delete::Game(gi)) => (
                 "Borrar juego".into(),
                 format!(
-                    "Se borra la carpeta \"{}\" con sus {} scripts. No se puede deshacer.",
+                    "Se borra la carpeta \"{}\" con sus {} scripts. Vas a poder deshacerlo durante un minuto.",
                     self.lib.games.get(*gi).map_or("", |g| g.name.as_str()),
                     self.lib.games.get(*gi).map_or(0, |g| g.scripts.len())
                 ),
@@ -984,7 +990,7 @@ impl Ctl {
             Dialog::Confirm(Delete::Script(gi, si)) => (
                 "Borrar script".into(),
                 format!(
-                    "Se borra \"{}\". No se puede deshacer.",
+                    "Se borra \"{}\". Vas a poder deshacerlo durante un minuto.",
                     self.lib.games.get(*gi).and_then(|g| g.scripts.get(*si)).map_or("", |s| s.name.as_str())
                 ),
             ),
@@ -1054,6 +1060,57 @@ impl Ctl {
         g.set_picker_open(self.picker.is_some());
         g.set_picker_allow_mouse(matches!(self.picker, Some(PickFor::Map(_))));
         g.set_picker_capturing(self.capture == Some(Capture::Picker));
+    }
+
+    /// Barra de "Deshacer": el ultimo borrado y cuanto tiempo le queda.
+    fn refresh_undo(&mut self, ui: &AppWindow) {
+        let g = ui.global::<App>();
+        self.undo.retain(|(_, t)| t.elapsed() < UNDO_TIME);
+        match self.undo.last() {
+            Some((t, at)) => {
+                let more = self.undo.len() - 1;
+                let text = if more > 0 {
+                    format!("{} (y {more} mas)", t.describe())
+                } else {
+                    t.describe()
+                };
+                let left = UNDO_TIME.saturating_sub(at.elapsed());
+                g.set_undo_text(ss(text));
+                g.set_undo_progress(left.as_secs_f32() / UNDO_TIME.as_secs_f32());
+                g.set_undo_secs(left.as_secs_f32().ceil() as i32);
+                g.set_undo_visible(true);
+            }
+            None => {
+                if g.get_undo_visible() {
+                    g.set_undo_visible(false);
+                }
+            }
+        }
+    }
+
+    /// Devuelve el ultimo borrado a su lugar y lo deja seleccionado.
+    fn undo_last(&mut self) {
+        let Some((t, _)) = self.undo.pop() else {
+            return;
+        };
+        let r = self.lib.restore(&t);
+        if let Some((game, file)) = self.report(r) {
+            self.sel_game = None;
+            self.sel_script = None;
+            if let Some(gi) = self.lib.games.iter().position(|g| g.name == game) {
+                self.select_game(gi);
+                self.sel_script =
+                    file.and_then(|f| self.lib.games[gi].scripts.iter().position(|s| s.file == f));
+            }
+            self.sync_engine();
+            self.toast(
+                match t {
+                    Trashed::Game { .. } => "Juego recuperado",
+                    Trashed::Script { .. } => "Script recuperado",
+                },
+                false,
+            );
+        }
     }
 
     fn refresh_toast(&mut self, ui: &AppWindow) {
@@ -1218,6 +1275,8 @@ impl Ctl {
             dirty = true;
         }
 
+        self.refresh_undo(ui);
+
         if self.toast.is_some() {
             if self
                 .toast
@@ -1283,6 +1342,7 @@ pub fn run(
         opt_mouse: false,
         opt_moves: false,
         toast: None,
+        undo: Vec::new(),
         running: HashSet::new(),
         estops_seen: 0,
         log_seen: u64::MAX,
@@ -1389,6 +1449,12 @@ pub fn run(
         let _ = std::process::Command::new("explorer")
             .arg(&c.lib.root)
             .spawn();
+    });
+    on!(ui, ctl, on_undo, |c| {
+        c.undo_last();
+    });
+    on!(ui, ctl, on_undo_dismiss, |c| {
+        c.undo.clear();
     });
     on!(ui, ctl, on_reload, |c| {
         let r = c.lib.reload();
@@ -1880,18 +1946,20 @@ pub fn run(
         match std::mem::replace(&mut c.dialog, Dialog::None) {
             Dialog::Confirm(Delete::Game(gi)) => {
                 let r = c.lib.delete_game(gi);
-                c.report(r);
+                if let Some(t) = c.report(r) {
+                    c.undo.push((t, Instant::now()));
+                }
                 c.sel_game = None;
                 c.sel_script = None;
                 c.sync_engine();
-                c.toast("Juego borrado", false);
             }
             Dialog::Confirm(Delete::Script(gi, si)) => {
                 let r = c.lib.delete_script(gi, si);
-                c.report(r);
+                if let Some(t) = c.report(r) {
+                    c.undo.push((t, Instant::now()));
+                }
                 c.sel_script = None;
                 c.sync_engine();
-                c.toast("Script borrado", false);
             }
             Dialog::NewGame => {
                 if text.is_empty() {

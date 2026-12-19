@@ -36,6 +36,8 @@ se activan solos cuando ese juego está en primer plano.
 - **Seguridad**: mantener PS un segundo corta todas las macros; modo simulación
   con registro de cada acción; aviso si el juego corre como administrador o si
   dos scripts usan el mismo disparador.
+- **Deshacer**: al borrar un juego o un script aparece una barra con "Deshacer"
+  durante un minuto; lo borrado queda además 7 días en `.papelera`.
 - **Bandeja del sistema**: cerrar la ventana la deja funcionando junto al reloj,
   una sola instancia, e inicio opcional con Windows (minimizada).
 
@@ -48,11 +50,15 @@ se activan solos cuando ese juego está en primer plano.
 
 ## Compilar y ejecutar
 
+Doble clic en `compilar.bat`: compila y deja el ejecutable en
+`dist\DualSense Macros.exe`. Si algún juego corre como administrador, abrilo con
+clic derecho > Ejecutar como administrador.
+
+Para desarrollo:
+
 ```powershell
 cargo run --release
 ```
-
-El ejecutable queda en `target\release\dualsense-macros.exe`.
 
 Para correr los tests:
 

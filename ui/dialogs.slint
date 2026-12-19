@@ -431,3 +431,60 @@ export component Toast inherits Rectangle {
         }
     }
 }
+
+// Aparece despues de borrar un juego o un script: permite deshacerlo durante un rato.
+export component UndoBar inherits Rectangle {
+    width: lay.preferred-width;
+    height: 48px;
+    border-radius: 12px;
+    background: Theme.raised;
+    border-width: 1px;
+    border-color: Theme.border;
+    clip: true;
+    opacity: App.undo-visible ? 1 : 0;
+    animate opacity { duration: 220ms; easing: ease-out; }
+    drop-shadow-blur: 24px;
+    drop-shadow-color: #00000090;
+    lay := HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 8px;
+        spacing: 12px;
+        Icon {
+            text: "\u{E74D}";
+            color: Theme.text-dim;
+        }
+        Text {
+            text: App.undo-text;
+            color: Theme.text;
+            font-size: 13px;
+            vertical-alignment: center;
+        }
+        Text {
+            text: App.undo-secs + " s";
+            color: Theme.text-faint;
+            font-size: 12px;
+            vertical-alignment: center;
+        }
+        ActionButton {
+            y: (parent.height - self.height) / 2;
+            icon: "\u{E7A7}";
+            text: "Deshacer";
+            primary: true;
+            clicked => { App.undo(); }
+        }
+        IconButton {
+            y: (parent.height - self.height) / 2;
+            icon: "\u{E711}";
+            hint: "Cerrar";
+            clicked => { App.undo-dismiss(); }
+        }
+    }
+    // Tiempo que queda para deshacer.
+    Rectangle {
+        x: 0;
+        y: parent.height - self.height;
+        width: parent.width * App.undo-progress;
+        height: 3px;
+        background: Theme.accent;
+    }
+}

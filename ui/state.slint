@@ -194,6 +194,13 @@ export global App {
     in property <string> toast-text;
     in property <bool> toast-error;
     in property <bool> toast-visible;
+    // Barra de "Deshacer" despues de borrar
+    in property <bool> undo-visible;
+    in property <string> undo-text;
+    in property <float> undo-progress;
+    in property <int> undo-secs;
+    callback undo();
+    callback undo-dismiss();
 
     callback toggle-macros(bool);
     callback open-settings();

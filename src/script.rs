@@ -9,6 +9,59 @@ use std::path::{Path, PathBuf};
 
 pub const GAME_FILE: &str = "juego.json";
 pub const CONFIG_FILE: &str = "config.json";
+/// Carpeta oculta donde van los juegos y scripts borrados (se pueden recuperar).
+pub const TRASH_DIR: &str = ".papelera";
+/// Lo que esta en la papelera hace mas de esto se borra del todo al abrir la app.
+const TRASH_KEEP_SECS: u64 = 7 * 24 * 60 * 60;
+
+/// Algo que se mando a la papelera y se puede devolver.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Trashed {
+    Game {
+        name: String,
+        /// Carpeta del juego dentro de la papelera.
+        path: PathBuf,
+    },
+    Script {
+        game: String,
+        name: String,
+        /// Archivo del script dentro de la papelera.
+        path: PathBuf,
+    },
+}
+
+impl Trashed {
+    pub fn describe(&self) -> String {
+        match self {
+            Trashed::Game { name, .. } => format!("Juego \"{name}\" borrado"),
+            Trashed::Script { name, .. } => format!("Script \"{name}\" borrado"),
+        }
+    }
+}
+
+fn unix_millis() -> u128 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0)
+}
+
+/// Primer nombre libre: `base`, `base (2)`, `base (3)`...
+fn free_path(dir: &Path, base: &str, ext: &str) -> PathBuf {
+    let mut n = 1;
+    loop {
+        let name = if n == 1 {
+            format!("{base}{ext}")
+        } else {
+            format!("{base} ({n}){ext}")
+        };
+        let p = dir.join(name);
+        if !p.exists() {
+            return p;
+        }
+        n += 1;
+    }
+}
 
 /// Cuando estan activos los scripts de un juego.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -337,18 +390,84 @@ impl Library {
         if first_run {
             lib.create_example()?;
         }
+        lib.purge_trash();
         lib.reload()?;
         Ok(lib)
+    }
+
+    fn trash_root(&self) -> PathBuf {
+        self.root.join(TRASH_DIR)
+    }
+
+    /// Carpeta nueva y unica dentro de la papelera para un borrado.
+    fn new_trash_slot(&self) -> io::Result<PathBuf> {
+        let base = self.trash_root();
+        let mut stamp = unix_millis();
+        loop {
+            let p = base.join(stamp.to_string());
+            if !p.exists() {
+                std::fs::create_dir_all(&p)?;
+                return Ok(p);
+            }
+            stamp += 1;
+        }
+    }
+
+    /// Borra del todo lo que lleva mucho tiempo en la papelera.
+    fn purge_trash(&self) {
+        let Ok(entries) = std::fs::read_dir(self.trash_root()) else {
+            return;
+        };
+        let now = unix_millis();
+        for e in entries.flatten() {
+            let stamp = e.file_name().to_string_lossy().parse::<u128>().ok();
+            if stamp.is_some_and(|s| now.saturating_sub(s) > TRASH_KEEP_SECS as u128 * 1000) {
+                let _ = std::fs::remove_dir_all(e.path());
+            }
+        }
+    }
+
+    /// Devuelve a su lugar algo de la papelera y vuelve a leer todo.
+    /// Devuelve el nombre del juego y (si era un script) el archivo restaurado.
+    pub fn restore(&mut self, t: &Trashed) -> io::Result<(String, Option<String>)> {
+        let out = match t {
+            Trashed::Game { name, path } => {
+                let target = free_path(&self.root, name, "");
+                std::fs::rename(path, &target)?;
+                let restored = target.file_name().unwrap().to_string_lossy().to_string();
+                (restored, None)
+            }
+            Trashed::Script { game, path, .. } => {
+                let dir = self.game_dir(game);
+                std::fs::create_dir_all(&dir)?;
+                let stem = path.file_stem().unwrap().to_string_lossy().to_string();
+                let target = free_path(&dir, &stem, ".json");
+                std::fs::rename(path, &target)?;
+                let file = target.file_stem().unwrap().to_string_lossy().to_string();
+                (game.clone(), Some(file))
+            }
+        };
+        // Borra la carpeta del borrado, que ya quedo vacia.
+        let (Trashed::Game { path, .. } | Trashed::Script { path, .. }) = t;
+        if let Some(slot) = path
+            .ancestors()
+            .find(|a| a.parent() == Some(self.trash_root().as_path()))
+        {
+            let _ = std::fs::remove_dir_all(slot);
+        }
+        self.reload()?;
+        Ok(out)
     }
 
     pub fn reload(&mut self) -> io::Result<()> {
         let mut games = Vec::new();
         for entry in std::fs::read_dir(&self.root)? {
             let entry = entry?;
-            if !entry.file_type()?.is_dir() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            // Las carpetas ocultas (como la papelera) no son juegos.
+            if !entry.file_type()?.is_dir() || name.starts_with('.') {
                 continue;
             }
-            let name = entry.file_name().to_string_lossy().to_string();
             let dir = entry.path();
             let config = read_json(&dir.join(GAME_FILE)).unwrap_or_default();
             let mut scripts = Vec::new();
@@ -429,11 +548,14 @@ impl Library {
         Ok(())
     }
 
-    /// Borra la carpeta del juego con todos sus scripts.
-    pub fn delete_game(&mut self, gi: usize) -> io::Result<()> {
-        std::fs::remove_dir_all(self.game_dir(&self.games[gi].name))?;
+    /// Manda la carpeta del juego (con todos sus scripts) a la papelera.
+    pub fn delete_game(&mut self, gi: usize) -> io::Result<Trashed> {
+        let name = self.games[gi].name.clone();
+        let slot = self.new_trash_slot()?;
+        let path = slot.join(&name);
+        std::fs::rename(self.game_dir(&name), &path)?;
         self.games.remove(gi);
-        Ok(())
+        Ok(Trashed::Game { name, path })
     }
 
     pub fn save_game_config(&self, gi: usize) -> io::Result<()> {
@@ -472,13 +594,31 @@ impl Library {
         Ok(si)
     }
 
-    pub fn delete_script(&mut self, gi: usize, si: usize) -> io::Result<()> {
-        let dir = self.game_dir(&self.games[gi].name);
-        let s = self.games[gi].scripts.remove(si);
-        if !s.file.is_empty() {
-            std::fs::remove_file(dir.join(format!("{}.json", s.file)))?;
+    /// Manda el script a la papelera.
+    pub fn delete_script(&mut self, gi: usize, si: usize) -> io::Result<Trashed> {
+        let game = self.games[gi].name.clone();
+        let dir = self.game_dir(&game);
+        let s = &self.games[gi].scripts[si];
+        let file = if s.file.is_empty() {
+            sanitize(&s.name)
+        } else {
+            s.file.clone()
+        };
+        let src = dir.join(format!("{file}.json"));
+        let slot = self.new_trash_slot()?;
+        let path = slot.join(format!("{file}.json"));
+        if src.exists() {
+            std::fs::rename(&src, &path)?;
+        } else {
+            // Nunca se guardo: se guarda directo en la papelera para poder recuperarlo.
+            write_json(&path, s)?;
         }
-        Ok(())
+        let s = self.games[gi].scripts.remove(si);
+        Ok(Trashed::Script {
+            game,
+            name: s.name,
+            path,
+        })
     }
 
     fn create_example(&mut self) -> io::Result<()> {
@@ -628,6 +768,55 @@ mod tests {
         again.delete_game(g).unwrap();
         assert!(!root.join("ER").exists());
 
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn delete_goes_to_trash_and_restores() {
+        let root = temp_root("trash");
+        let mut lib = Library::load(root.clone()).unwrap();
+        let gi = lib.create_game("Juego").unwrap();
+        let mut s = Script::default();
+        s.name = "Uno".into();
+        lib.add_script(gi, s).unwrap();
+
+        // Script: va a la papelera y vuelve.
+        let t = lib.delete_script(gi, 0).unwrap();
+        assert!(!root.join("Juego").join("Uno.json").exists());
+        assert!(lib.games[gi].scripts.is_empty());
+        let (game, file) = lib.restore(&t).unwrap();
+        assert_eq!((game.as_str(), file.as_deref()), ("Juego", Some("Uno")));
+        assert!(root.join("Juego").join("Uno.json").exists());
+
+        // Juego entero: la papelera no aparece como juego.
+        let gi = lib.games.iter().position(|g| g.name == "Juego").unwrap();
+        let t = lib.delete_game(gi).unwrap();
+        lib.reload().unwrap();
+        assert!(lib
+            .games
+            .iter()
+            .all(|g| g.name != "Juego" && !g.name.starts_with('.')));
+        // Si mientras tanto se creo otro con el mismo nombre, vuelve como "Juego (2)".
+        lib.create_game("Juego").unwrap();
+        let (game, _) = lib.restore(&t).unwrap();
+        assert_eq!(game, "Juego (2)");
+        let g = lib.games.iter().find(|g| g.name == "Juego (2)").unwrap();
+        assert_eq!(g.scripts.len(), 1);
+        // La papelera queda vacia.
+        assert_eq!(std::fs::read_dir(root.join(TRASH_DIR)).unwrap().count(), 0);
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn old_trash_is_purged() {
+        let root = temp_root("purge");
+        std::fs::create_dir_all(root.join(TRASH_DIR).join("1000")).unwrap();
+        let fresh = unix_millis().to_string();
+        std::fs::create_dir_all(root.join(TRASH_DIR).join(&fresh)).unwrap();
+        Library::load(root.clone()).unwrap();
+        assert!(!root.join(TRASH_DIR).join("1000").exists());
+        assert!(root.join(TRASH_DIR).join(&fresh).exists());
         std::fs::remove_dir_all(root).unwrap();
     }
 }
