@@ -8,12 +8,13 @@ use crate::output::MouseButton;
 use crate::pad::{Button, Dir8, PadState, Stick, Trigger};
 use crate::recorder::{self, HookMode, PadEvent, PadInput, PadRecorder, Target};
 use crate::script::{Action, GameMode, Library, RunMode, Script, Step, TriggerKind};
+use crate::tray::{self, TrayEvent};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
-use std::sync::atomic::Ordering;
-use std::sync::mpsc::Sender;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -140,6 +141,10 @@ struct Ctl {
     mapping: Rc<VecModel<MapRow>>,
     settings: Rc<VecModel<SettingRow>>,
     log: Rc<VecModel<LogRow>>,
+    tray_rx: Receiver<TrayEvent>,
+    /// Estado de "Macros activas" que lee el menu de la bandeja.
+    macros_on: Arc<AtomicBool>,
+    tray_hint_shown: bool,
 }
 
 /// Nombres de los otros scripts activos del juego que usan el mismo disparador.
@@ -361,6 +366,55 @@ impl Ctl {
         engine::send_scripts(&self.tx, &self.lib);
     }
 
+    fn set_macros(&mut self, on: bool) {
+        self.lib.config.macros_enabled = on;
+        self.macros_on.store(on, Ordering::Relaxed);
+        let r = self.lib.save_config();
+        self.report(r);
+        let _ = self.tx.send(EngineMsg::Enabled(on));
+        self.toast(
+            if on {
+                "Macros activadas"
+            } else {
+                "Macros en pausa"
+            },
+            false,
+        );
+    }
+
+    /// Atiende lo que se eligio en el icono de la bandeja.
+    fn tray_events(&mut self, ui: &AppWindow) -> bool {
+        let mut dirty = false;
+        while let Ok(ev) = self.tray_rx.try_recv() {
+            dirty = true;
+            match ev {
+                TrayEvent::Show => {
+                    let _ = ui.show();
+                    tray::bring_to_front("DualSense Macros");
+                }
+                TrayEvent::ToggleMacros => {
+                    let on = !self.lib.config.macros_enabled;
+                    self.set_macros(on);
+                    tray::notify(
+                        "DualSense Macros",
+                        if on {
+                            "Macros activadas"
+                        } else {
+                            "Macros en pausa"
+                        },
+                    );
+                }
+                TrayEvent::StopAll => {
+                    let _ = self.tx.send(EngineMsg::StopAll);
+                }
+                TrayEvent::Quit => {
+                    let _ = slint::quit_event_loop();
+                }
+            }
+        }
+        dirty
+    }
+
     fn sync_settings(&self) {
         let _ = self
             .tx
@@ -396,18 +450,38 @@ impl Ctl {
             detail: ss(detail),
             on,
         };
-        vec![row(
-            "estop",
-            "Parada de emergencia",
-            "Mantener PS un segundo corta todas las macros y suelta las teclas.",
-            c.estop_enabled,
-        )]
+        vec![
+            row(
+                "estop",
+                "Parada de emergencia",
+                "Mantener PS un segundo corta todas las macros y suelta las teclas.",
+                c.estop_enabled,
+            ),
+            row(
+                "close_to_tray",
+                "Cerrar a la bandeja",
+                "Al cerrar la ventana la app sigue funcionando junto al reloj. Para salir, usa Salir en el icono.",
+                c.close_to_tray,
+            ),
+            row(
+                "autostart",
+                "Iniciar con Windows",
+                "Arranca minimizada en la bandeja al iniciar sesion.",
+                tray::autostart_enabled(),
+            ),
+        ]
     }
 
     fn set_setting(&mut self, id: &str, on: bool) {
         let c = &mut self.lib.config;
         match id {
             "estop" => c.estop_enabled = on,
+            "close_to_tray" => c.close_to_tray = on,
+            "autostart" => {
+                let r = tray::set_autostart(on);
+                self.report(r);
+                return;
+            }
             _ => return,
         }
         let r = self.lib.save_config();
@@ -955,8 +1029,12 @@ pub fn run(
     shared: Arc<Mutex<Shared>>,
     status: Arc<Mutex<EngineStatus>>,
     pad_rec: Arc<Mutex<Option<PadRecorder>>>,
+    start_minimized: bool,
 ) -> Result<(), slint::PlatformError> {
     let ui = AppWindow::new()?;
+    let macros_on = Arc::new(AtomicBool::new(lib.config.macros_enabled));
+    let (tray_tx, tray_rx) = std::sync::mpsc::channel();
+    tray::spawn(tray_tx, macros_on.clone());
     engine::send_scripts(&tx, &lib);
     let _ = tx.send(EngineMsg::Settings(engine_settings(&lib.config)));
 
@@ -994,6 +1072,9 @@ pub fn run(
         mapping: Rc::new(VecModel::default()),
         settings: Rc::new(VecModel::default()),
         log: Rc::new(VecModel::default()),
+        tray_rx,
+        macros_on,
+        tray_hint_shown: false,
     }));
 
     {
@@ -1014,18 +1095,7 @@ pub fn run(
 
     // --- Barra superior ---
     on!(ui, ctl, on_toggle_macros, |c, on| {
-        c.lib.config.macros_enabled = on;
-        let r = c.lib.save_config();
-        c.report(r);
-        let _ = c.tx.send(EngineMsg::Enabled(on));
-        c.toast(
-            if on {
-                "Macros activadas"
-            } else {
-                "Macros en pausa"
-            },
-            false,
-        );
+        c.set_macros(on);
     });
     on!(ui, ctl, on_open_settings, |c| {
         c.dialog = Dialog::Settings;
@@ -1581,13 +1651,40 @@ pub fn run(
             let Ok(mut c) = ctl.try_borrow_mut() else {
                 return;
             };
-            if c.tick(&ui) {
+            let tray_dirty = c.tray_events(&ui);
+            if c.tick(&ui) || tray_dirty {
                 c.refresh(&ui);
             }
         });
     }
 
-    ui.run()
+    // Cerrar la ventana la deja en la bandeja (si esta activado).
+    {
+        let ctl = ctl.clone();
+        ui.window().on_close_requested(move || {
+            if let Ok(mut c) = ctl.try_borrow_mut() {
+                if c.lib.config.close_to_tray {
+                    if !c.tray_hint_shown {
+                        c.tray_hint_shown = true;
+                        tray::notify(
+                            "DualSense Macros sigue activo",
+                            "Las macros siguen funcionando. Abri la ventana desde el icono junto al reloj.",
+                        );
+                    }
+                    return slint::CloseRequestResponse::HideWindow;
+                }
+            }
+            let _ = slint::quit_event_loop();
+            slint::CloseRequestResponse::HideWindow
+        });
+    }
+
+    if !start_minimized {
+        ui.show()?;
+    }
+    let r = slint::run_event_loop_until_quit();
+    tray::remove();
+    r
 }
 
 #[cfg(test)]

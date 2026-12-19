@@ -188,6 +188,8 @@ pub struct AppConfig {
     pub estop_enabled: bool,
     /// Modo simulacion: no manda teclas, solo las anota en el registro.
     pub simulate: bool,
+    /// Cerrar la ventana la deja en la bandeja en vez de salir.
+    pub close_to_tray: bool,
 }
 
 impl Default for AppConfig {
@@ -197,6 +199,7 @@ impl Default for AppConfig {
             stop_record_key: Key(0x7B), // F12
             estop_enabled: true,
             simulate: false,
+            close_to_tray: true,
         }
     }
 }

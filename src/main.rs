@@ -8,6 +8,7 @@ mod output;
 mod pad;
 mod recorder;
 mod script;
+mod tray;
 mod ui;
 
 use engine::{EngineMsg, EngineStatus};
@@ -16,6 +17,12 @@ use std::sync::{mpsc, Arc, Mutex};
 use ui::Shared;
 
 fn main() -> Result<(), slint::PlatformError> {
+    if !tray::claim_single_instance() {
+        // Ya habia una copia abierta: se le pidio que se muestre.
+        return Ok(());
+    }
+    let start_minimized = std::env::args().any(|a| a == "--minimized");
+
     let lib = match script::Library::load(script::default_root()) {
         Ok(lib) => lib,
         Err(e) => {
@@ -63,5 +70,5 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
-    ui::run(lib, tx, shared, status, pad_rec)
+    ui::run(lib, tx, shared, status, pad_rec, start_minimized)
 }
