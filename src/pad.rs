@@ -221,6 +221,10 @@ pub struct PadState {
     pub battery: Option<u8>,
     /// Hasta dos dedos sobre el touchpad (x 0..1919, y 0..1079).
     pub touch: [Option<(u16, u16)>; 2],
+    /// Giroscopio crudo (cabeceo, guinada, alabeo). ~1024 unidades = 64 grados/s.
+    pub gyro: [i16; 3],
+    /// Acelerometro crudo (x, y, z). ~8192 unidades = 1 g.
+    pub accel: [i16; 3],
 }
 
 impl Default for PadState {
@@ -235,6 +239,8 @@ impl Default for PadState {
             r2: 0,
             battery: None,
             touch: [None; 2],
+            gyro: [0; 3],
+            accel: [0; 3],
         }
     }
 }

@@ -157,6 +157,8 @@ fn parse_full(buf: &[u8], o: usize) -> Option<PadState> {
         buttons: decode_buttons(buf[o + 7], buf[o + 8], buf[o + 9]),
         battery,
         touch: [touch_at(o + 32), touch_at(o + 36)],
+        gyro: read_i16x3(buf, o + 15),
+        accel: read_i16x3(buf, o + 21),
     })
 }
 
@@ -175,7 +177,19 @@ fn parse_bt_basic(buf: &[u8]) -> Option<PadState> {
         r2: buf[9],
         battery: None,
         touch: [None; 2],
+        gyro: [0; 3],
+        accel: [0; 3],
     })
+}
+
+/// Tres enteros de 16 bits little endian seguidos (0 si el reporte es corto).
+fn read_i16x3(buf: &[u8], p: usize) -> [i16; 3] {
+    let at = |i: usize| {
+        buf.get(p + i * 2..p + i * 2 + 2)
+            .map(|b| i16::from_le_bytes([b[0], b[1]]))
+            .unwrap_or(0)
+    };
+    [at(0), at(1), at(2)]
 }
 
 /// Interpreta un reporte de entrada crudo (incluye el byte de ID).
@@ -466,6 +480,9 @@ mod tests {
         r[38] = 0xDC;
         r[39] = 0x85;
         r[40] = 0x25;
+        // Giroscopio (1, -2, 300) y acelerometro (0, 8192, -5) en el bloque comun.
+        r[16..22].copy_from_slice(&[0x01, 0x00, 0xFE, 0xFF, 0x2C, 0x01]);
+        r[22..28].copy_from_slice(&[0x00, 0x00, 0x00, 0x20, 0xFB, 0xFF]);
         r
     }
 
@@ -483,6 +500,8 @@ mod tests {
         );
         assert_eq!(s.battery, Some(70));
         assert_eq!(s.touch, [None, Some((1500, 600))]);
+        assert_eq!(s.gyro, [1, -2, 300]);
+        assert_eq!(s.accel, [0, 8192, -5]);
     }
 
     #[test]
