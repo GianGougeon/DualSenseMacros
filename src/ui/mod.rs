@@ -163,7 +163,9 @@ fn trig_index(t: &TriggerKind) -> i32 {
 fn primary_button(t: &TriggerKind) -> Button {
     match t {
         TriggerKind::Combo { buttons } => buttons.last().copied().unwrap_or(Button::Cross),
-        TriggerKind::Hold { button, .. } | TriggerKind::DoubleTap { button, .. } | TriggerKind::Release { button } => *button,
+        TriggerKind::Hold { button, .. }
+        | TriggerKind::DoubleTap { button, .. }
+        | TriggerKind::Release { button } => *button,
         _ => Button::Cross,
     }
 }
@@ -172,21 +174,44 @@ fn make_trigger(kind: i32, b: Button) -> TriggerKind {
     match kind {
         0 => TriggerKind::Combo { buttons: vec![b] },
         1 => TriggerKind::Hold { button: b, ms: 500 },
-        2 => TriggerKind::DoubleTap { button: b, max_gap_ms: 300 },
+        2 => TriggerKind::DoubleTap {
+            button: b,
+            max_gap_ms: 300,
+        },
         3 => TriggerKind::Release { button: b },
-        4 => TriggerKind::Stick { stick: Stick::Left, dir: Dir8::Up, min_mag: 0.7 },
-        _ => TriggerKind::Trigger { trigger: Trigger::R2, threshold: 200 },
+        4 => TriggerKind::Stick {
+            stick: Stick::Left,
+            dir: Dir8::Up,
+            min_mag: 0.7,
+        },
+        _ => TriggerKind::Trigger {
+            trigger: Trigger::R2,
+            threshold: 200,
+        },
     }
 }
 
 fn selected_buttons(t: &TriggerKind) -> Vec<Button> {
     match t {
         TriggerKind::Combo { buttons } => buttons.clone(),
-        TriggerKind::Hold { button, .. } | TriggerKind::DoubleTap { button, .. } | TriggerKind::Release { button } => vec![*button],
-        TriggerKind::Stick { stick: Stick::Left, .. } => vec![Button::L3],
-        TriggerKind::Stick { stick: Stick::Right, .. } => vec![Button::R3],
-        TriggerKind::Trigger { trigger: Trigger::L2, .. } => vec![Button::L2],
-        TriggerKind::Trigger { trigger: Trigger::R2, .. } => vec![Button::R2],
+        TriggerKind::Hold { button, .. }
+        | TriggerKind::DoubleTap { button, .. }
+        | TriggerKind::Release { button } => vec![*button],
+        TriggerKind::Stick {
+            stick: Stick::Left, ..
+        } => vec![Button::L3],
+        TriggerKind::Stick {
+            stick: Stick::Right,
+            ..
+        } => vec![Button::R3],
+        TriggerKind::Trigger {
+            trigger: Trigger::L2,
+            ..
+        } => vec![Button::L2],
+        TriggerKind::Trigger {
+            trigger: Trigger::R2,
+            ..
+        } => vec![Button::R2],
     }
 }
 
@@ -213,7 +238,9 @@ fn action_key(a: &Action) -> Key {
 
 fn action_button(a: &Action) -> MouseButton {
     match a {
-        Action::MouseClick { button, .. } | Action::MouseDown { button } | Action::MouseUp { button } => *button,
+        Action::MouseClick { button, .. }
+        | Action::MouseDown { button }
+        | Action::MouseUp { button } => *button,
         _ => MouseButton::Left,
     }
 }
@@ -225,7 +252,10 @@ fn make_action(kind: i32, old: &Action) -> Action {
         0 => Action::KeyTap { key, hold_ms: 30 },
         1 => Action::KeyDown { key },
         2 => Action::KeyUp { key },
-        3 => Action::MouseClick { button, hold_ms: 30 },
+        3 => Action::MouseClick {
+            button,
+            hold_ms: 30,
+        },
         4 => Action::MouseDown { button },
         5 => Action::MouseUp { button },
         6 => Action::MouseMove { dx: 0, dy: 0 },
@@ -237,7 +267,9 @@ fn make_action(kind: i32, old: &Action) -> Action {
 fn step_row(step: &Step, capturing: bool) -> StepRow {
     let a = &step.action;
     let (hold, dx, dy, delta) = match a {
-        Action::KeyTap { hold_ms, .. } | Action::MouseClick { hold_ms, .. } => (*hold_ms as i32, 0, 0, 0),
+        Action::KeyTap { hold_ms, .. } | Action::MouseClick { hold_ms, .. } => {
+            (*hold_ms as i32, 0, 0, 0)
+        }
         Action::MouseMove { dx, dy } => (0, *dx, *dy, 0),
         Action::Wheel { delta } => (0, 0, 0, *delta),
         _ => (0, 0, 0, 0),
@@ -246,7 +278,10 @@ fn step_row(step: &Step, capturing: bool) -> StepRow {
         kind: action_kind(a),
         delay: step.delay_ms as i32,
         key: ss(action_key(a).name()),
-        mouse: MouseButton::ALL.iter().position(|b| *b == action_button(a)).unwrap_or(0) as i32,
+        mouse: MouseButton::ALL
+            .iter()
+            .position(|b| *b == action_button(a))
+            .unwrap_or(0) as i32,
         hold,
         dx,
         dy,
@@ -261,7 +296,9 @@ fn total_ms(steps: &[Step]) -> u64 {
         .map(|s| {
             s.delay_ms as u64
                 + match s.action {
-                    Action::KeyTap { hold_ms, .. } | Action::MouseClick { hold_ms, .. } => hold_ms as u64,
+                    Action::KeyTap { hold_ms, .. } | Action::MouseClick { hold_ms, .. } => {
+                        hold_ms as u64
+                    }
                     _ => 0,
                 }
         })
@@ -304,7 +341,9 @@ impl Ctl {
         match c.mode {
             GameMode::Always => true,
             GameMode::Off => false,
-            GameMode::Foreground => !c.exe.trim().is_empty() && c.exe.trim().eq_ignore_ascii_case(&self.fg_exe),
+            GameMode::Foreground => {
+                !c.exe.trim().is_empty() && c.exe.trim().eq_ignore_ascii_case(&self.fg_exe)
+            }
         }
     }
 
@@ -376,7 +415,9 @@ impl Ctl {
                 if let Target::Key(k) = target {
                     if self.cur() == Some((gi, si)) {
                         self.edit_step(i, |st| match &mut st.action {
-                            Action::KeyTap { key, .. } | Action::KeyDown { key } | Action::KeyUp { key } => *key = k,
+                            Action::KeyTap { key, .. }
+                            | Action::KeyDown { key }
+                            | Action::KeyUp { key } => *key = k,
                             _ => {}
                         });
                     }
@@ -398,7 +439,9 @@ impl Ctl {
     fn finish_kb_recording(&mut self) {
         if let Dialog::RecKb(gi, si) = self.dialog {
             self.dialog = Dialog::None;
-            let steps = recorder::hook_stop().map(|r| recorder::timed_to_steps(&r.events)).unwrap_or_default();
+            let steps = recorder::hook_stop()
+                .map(|r| recorder::timed_to_steps(&r.events))
+                .unwrap_or_default();
             if steps.is_empty() {
                 self.toast("No se grabo ninguna tecla", false);
             } else {
@@ -471,7 +514,10 @@ impl Ctl {
             }
             g.set_game_active_now(self.game_active(gi));
             g.set_detect_text(match self.detect {
-                Some((dg, t)) if dg == gi => ss(format!("Cambia al juego... {:.0}", (5.0 - t.elapsed().as_secs_f32()).max(0.0).ceil())),
+                Some((dg, t)) if dg == gi => ss(format!(
+                    "Cambia al juego... {:.0}",
+                    (5.0 - t.elapsed().as_secs_f32()).max(0.0).ceil()
+                )),
                 _ => ss(""),
             });
         }
@@ -481,7 +527,10 @@ impl Ctl {
         g.set_has_script(cur.is_some());
         let mut sel = vec![false; Button::ALL.len()];
         if let Some((gi, si)) = cur {
-            let key = format!("{}/{}", self.lib.games[gi].name, self.lib.games[gi].scripts[si].file);
+            let key = format!(
+                "{}/{}",
+                self.lib.games[gi].name, self.lib.games[gi].scripts[si].file
+            );
             let s = &self.lib.games[gi].scripts[si];
             if g.get_s_name().as_str() != s.name {
                 g.set_s_name(ss(&s.name));
@@ -495,7 +544,11 @@ impl Ctl {
             match &s.trigger {
                 TriggerKind::Hold { ms, .. } => g.set_hold_ms(*ms as i32),
                 TriggerKind::DoubleTap { max_gap_ms, .. } => g.set_gap_ms(*max_gap_ms as i32),
-                TriggerKind::Stick { stick, dir, min_mag } => {
+                TriggerKind::Stick {
+                    stick,
+                    dir,
+                    min_mag,
+                } => {
                     g.set_stick_right(*stick == Stick::Right);
                     g.set_stick_dir(DIRS.iter().position(|d| d == dir).unwrap_or(0) as i32);
                     if (g.get_stick_mag() - *min_mag).abs() > 0.001 {
@@ -527,7 +580,11 @@ impl Ctl {
                 .map(|(i, st)| step_row(st, capturing == Some(i)))
                 .collect();
             sync_vec(&self.steps, rows);
-            g.set_total_text(ss(format!("{} pasos - {} ms en total", s.steps.len(), total_ms(&s.steps))));
+            g.set_total_text(ss(format!(
+                "{} pasos - {} ms en total",
+                s.steps.len(),
+                total_ms(&s.steps)
+            )));
             g.set_running_now(self.running.contains(&key));
         } else {
             sync_vec(&self.steps, Vec::new());
@@ -660,14 +717,25 @@ impl Ctl {
         g.set_ry(ry);
         g.set_l2(pad.l2 as f32 / 255.0);
         g.set_r2(pad.r2 as f32 / 255.0);
-        let matching = match self.cur().map(|(gi, si)| &self.lib.games[gi].scripts[si].trigger) {
-            Some(TriggerKind::Stick { stick, dir, min_mag }) => pad.stick_dir(*stick, *min_mag) == Some(*dir),
+        let matching = match self
+            .cur()
+            .map(|(gi, si)| &self.lib.games[gi].scripts[si].trigger)
+        {
+            Some(TriggerKind::Stick {
+                stick,
+                dir,
+                min_mag,
+            }) => pad.stick_dir(*stick, *min_mag) == Some(*dir),
             _ => false,
         };
         g.set_stick_matching(matching);
 
         // Scripts en ejecucion.
-        let running = self.status.lock().map(|s| s.running.clone()).unwrap_or_default();
+        let running = self
+            .status
+            .lock()
+            .map(|s| s.running.clone())
+            .unwrap_or_default();
         if running != self.running {
             self.running = running;
             dirty = true;
@@ -683,7 +751,9 @@ impl Ctl {
                         Capture::Step(gi, si, i) => {
                             if self.cur() == Some((gi, si)) {
                                 self.edit_step(i, |st| match &mut st.action {
-                                    Action::KeyTap { key, .. } | Action::KeyDown { key } | Action::KeyUp { key } => *key = k,
+                                    Action::KeyTap { key, .. }
+                                    | Action::KeyDown { key }
+                                    | Action::KeyUp { key } => *key = k,
                                     _ => {}
                                 });
                             }
@@ -738,7 +808,11 @@ impl Ctl {
         }
 
         if self.toast.is_some() {
-            if self.toast.as_ref().is_some_and(|(_, _, t)| t.elapsed() > Duration::from_secs(4)) {
+            if self
+                .toast
+                .as_ref()
+                .is_some_and(|(_, _, t)| t.elapsed() > Duration::from_secs(4))
+            {
                 self.toast = None;
             }
             self.refresh_toast(ui);
@@ -774,7 +848,12 @@ pub fn run(
 
     let ctl = Rc::new(RefCell::new(Ctl {
         sel_game: if lib.games.is_empty() { None } else { Some(0) },
-        expanded: lib.games.first().map(|g| g.name.clone()).into_iter().collect(),
+        expanded: lib
+            .games
+            .first()
+            .map(|g| g.name.clone())
+            .into_iter()
+            .collect(),
         lib,
         tx,
         shared,
@@ -818,14 +897,23 @@ pub fn run(
         let r = c.lib.save_config();
         c.report(r);
         let _ = c.tx.send(EngineMsg::Enabled(on));
-        c.toast(if on { "Macros activadas" } else { "Macros en pausa" }, false);
+        c.toast(
+            if on {
+                "Macros activadas"
+            } else {
+                "Macros en pausa"
+            },
+            false,
+        );
     });
     on!(ui, ctl, on_stop_all, |c| {
         let _ = c.tx.send(EngineMsg::StopAll);
         c.toast("Se detuvieron todas las macros", false);
     });
     on!(ui, ctl, on_open_folder, |c| {
-        let _ = std::process::Command::new("explorer").arg(&c.lib.root).spawn();
+        let _ = std::process::Command::new("explorer")
+            .arg(&c.lib.root)
+            .spawn();
     });
     on!(ui, ctl, on_reload, |c| {
         let r = c.lib.reload();
@@ -939,7 +1027,9 @@ pub fn run(
         let name = name.to_string();
         c.edit(|s| s.name = name);
     });
-    on!(ui, ctl, on_set_enabled, |c, on| { c.edit(|s| s.enabled = on); });
+    on!(ui, ctl, on_set_enabled, |c, on| {
+        c.edit(|s| s.enabled = on);
+    });
     on!(ui, ctl, on_set_trig_kind, |c, k| {
         c.edit(|s| {
             if trig_index(&s.trigger) != k {
@@ -948,7 +1038,9 @@ pub fn run(
         });
     });
     on!(ui, ctl, on_pad_click, |c, idx| {
-        let Some(&b) = Button::ALL.get(idx as usize) else { return };
+        let Some(&b) = Button::ALL.get(idx as usize) else {
+            return;
+        };
         c.edit(|s| match &mut s.trigger {
             TriggerKind::Combo { buttons } => {
                 if let Some(p) = buttons.iter().position(|x| *x == b) {
@@ -957,7 +1049,9 @@ pub fn run(
                     buttons.push(b);
                 }
             }
-            TriggerKind::Hold { button, .. } | TriggerKind::DoubleTap { button, .. } | TriggerKind::Release { button } => *button = b,
+            TriggerKind::Hold { button, .. }
+            | TriggerKind::DoubleTap { button, .. }
+            | TriggerKind::Release { button } => *button = b,
             TriggerKind::Stick { stick, .. } => match b {
                 Button::L3 => *stick = Stick::Left,
                 Button::R3 => *stick = Stick::Right,
@@ -1043,15 +1137,26 @@ pub fn run(
             }
         });
     });
-    on!(ui, ctl, on_set_cancel, |c, on| { c.edit(|s| s.cancel_on_release = on); });
+    on!(ui, ctl, on_set_cancel, |c, on| {
+        c.edit(|s| s.cancel_on_release = on);
+    });
 
     // --- Pasos ---
     on!(ui, ctl, on_add_step, |c, kind| {
         let action = make_action(kind, &Action::Wait);
-        c.edit(|s| s.steps.push(Step { delay_ms: 100, action }));
+        c.edit(|s| {
+            s.steps.push(Step {
+                delay_ms: 100,
+                action,
+            })
+        });
     });
-    on!(ui, ctl, on_clear_steps, |c| { c.edit(|s| s.steps.clear()); });
-    on!(ui, ctl, on_step_delay, |c, i, v| { c.edit_step(i as usize, |st| st.delay_ms = v.max(0) as u32); });
+    on!(ui, ctl, on_clear_steps, |c| {
+        c.edit(|s| s.steps.clear());
+    });
+    on!(ui, ctl, on_step_delay, |c, i, v| {
+        c.edit_step(i as usize, |st| st.delay_ms = v.max(0) as u32);
+    });
     on!(ui, ctl, on_step_kind, |c, i, k| {
         c.edit_step(i as usize, |st| {
             if action_kind(&st.action) != k {
@@ -1073,13 +1178,17 @@ pub fn run(
     on!(ui, ctl, on_step_mouse, |c, i, m| {
         let b = MouseButton::ALL[(m as usize).min(4)];
         c.edit_step(i as usize, |st| match &mut st.action {
-            Action::MouseClick { button, .. } | Action::MouseDown { button } | Action::MouseUp { button } => *button = b,
+            Action::MouseClick { button, .. }
+            | Action::MouseDown { button }
+            | Action::MouseUp { button } => *button = b,
             _ => {}
         });
     });
     on!(ui, ctl, on_step_hold, |c, i, v| {
         c.edit_step(i as usize, |st| match &mut st.action {
-            Action::KeyTap { hold_ms, .. } | Action::MouseClick { hold_ms, .. } => *hold_ms = v.max(0) as u32,
+            Action::KeyTap { hold_ms, .. } | Action::MouseClick { hold_ms, .. } => {
+                *hold_ms = v.max(0) as u32
+            }
             _ => {}
         });
     });
@@ -1135,7 +1244,9 @@ pub fn run(
             c.opt_moves = false;
         }
     });
-    on!(ui, ctl, on_set_opt_moves, |c, on| { c.opt_moves = on; });
+    on!(ui, ctl, on_set_opt_moves, |c, on| {
+        c.opt_moves = on;
+    });
     on!(ui, ctl, on_record_kb, |c| {
         if let Some((gi, si)) = c.cur() {
             c.stop_capture();
@@ -1211,7 +1322,9 @@ pub fn run(
             }
         }
     });
-    on!(ui, ctl, on_dialog_cancel, |c| { c.close_dialog(); });
+    on!(ui, ctl, on_dialog_cancel, |c| {
+        c.close_dialog();
+    });
     on!(ui, ctl, on_dialog_ok, |c, text| {
         let text = text.trim().to_string();
         match std::mem::replace(&mut c.dialog, Dialog::None) {
@@ -1252,8 +1365,18 @@ pub fn run(
                 }
             }
             Dialog::Mapping(m) => {
-                let pairs: Vec<(PadInput, Target)> = m.inputs.iter().copied().zip(m.targets.iter().copied()).collect();
-                let lookup = move |inp: PadInput| pairs.iter().find(|(i, _)| *i == inp).map_or(Target::None, |(_, t)| *t);
+                let pairs: Vec<(PadInput, Target)> = m
+                    .inputs
+                    .iter()
+                    .copied()
+                    .zip(m.targets.iter().copied())
+                    .collect();
+                let lookup = move |inp: PadInput| {
+                    pairs
+                        .iter()
+                        .find(|(i, _)| *i == inp)
+                        .map_or(Target::None, |(_, t)| *t)
+                };
                 let steps = recorder::pad_events_to_steps(&m.events, &lookup);
                 if steps.is_empty() {
                     c.toast("Asigna al menos una tecla", true);
@@ -1277,8 +1400,12 @@ pub fn run(
             c.apply_picked(Target::Mouse(b));
         }
     });
-    on!(ui, ctl, on_picker_none, |c| { c.apply_picked(Target::None); });
-    on!(ui, ctl, on_picker_capture, |c| { c.start_capture(Capture::Picker); });
+    on!(ui, ctl, on_picker_none, |c| {
+        c.apply_picked(Target::None);
+    });
+    on!(ui, ctl, on_picker_capture, |c| {
+        c.start_capture(Capture::Picker);
+    });
     on!(ui, ctl, on_picker_close, |c| {
         if c.capture == Some(Capture::Picker) {
             c.stop_capture();
@@ -1295,7 +1422,9 @@ pub fn run(
         let weak = ui.as_weak();
         timer.start(TimerMode::Repeated, Duration::from_millis(30), move || {
             let Some(ui) = weak.upgrade() else { return };
-            let Ok(mut c) = ctl.try_borrow_mut() else { return };
+            let Ok(mut c) = ctl.try_borrow_mut() else {
+                return;
+            };
             if c.tick(&ui) {
                 c.refresh(&ui);
             }

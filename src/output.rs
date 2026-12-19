@@ -161,7 +161,10 @@ mod tests {
         let t = Instant::now();
         assert!(precise_sleep(Duration::from_millis(30), &flag));
         let el = t.elapsed();
-        assert!(el >= Duration::from_millis(30) && el < Duration::from_millis(60), "{el:?}");
+        assert!(
+            el >= Duration::from_millis(30) && el < Duration::from_millis(60),
+            "{el:?}"
+        );
         flag.store(true, Ordering::Relaxed);
         assert!(!precise_sleep(Duration::from_secs(5), &flag));
     }

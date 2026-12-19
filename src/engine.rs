@@ -50,11 +50,19 @@ fn condition(t: &TriggerKind, pad: &PadState, was_held: bool) -> bool {
         TriggerKind::Hold { button, .. }
         | TriggerKind::DoubleTap { button, .. }
         | TriggerKind::Release { button } => pad.buttons.has(*button),
-        TriggerKind::Stick { stick, dir, min_mag } => pad.stick_dir(*stick, *min_mag) == Some(*dir),
+        TriggerKind::Stick {
+            stick,
+            dir,
+            min_mag,
+        } => pad.stick_dir(*stick, *min_mag) == Some(*dir),
         TriggerKind::Trigger { trigger, threshold } => {
             let v = pad.trigger(*trigger);
             // Histeresis para que no tiemble cerca del umbral.
-            let limit = if was_held { threshold.saturating_sub(10) } else { *threshold };
+            let limit = if was_held {
+                threshold.saturating_sub(10)
+            } else {
+                *threshold
+            };
             v >= limit.max(1)
         }
     }
@@ -219,7 +227,9 @@ pub fn run_steps<S: Sink>(sink: &mut S, steps: &[Step], looped: bool, flags: &Ru
         .map(|s| {
             s.delay_ms as u64
                 + match s.action {
-                    Action::KeyTap { hold_ms, .. } | Action::MouseClick { hold_ms, .. } => hold_ms as u64,
+                    Action::KeyTap { hold_ms, .. } | Action::MouseClick { hold_ms, .. } => {
+                        hold_ms as u64
+                    }
                     _ => 0,
                 }
         })
@@ -337,7 +347,9 @@ pub fn script_is_active(s: &EngineScript, enabled: bool, paused: bool, fg_exe: &
         && match s.game_mode {
             GameMode::Always => true,
             GameMode::Off => false,
-            GameMode::Foreground => !s.game_exe.trim().is_empty() && s.game_exe.trim().eq_ignore_ascii_case(fg_exe),
+            GameMode::Foreground => {
+                !s.game_exe.trim().is_empty() && s.game_exe.trim().eq_ignore_ascii_case(fg_exe)
+            }
         }
 }
 
@@ -386,7 +398,10 @@ fn engine_loop(rx: Receiver<EngineMsg>, status: Arc<Mutex<EngineStatus>>, mut en
 
         // Corta lo que ya no deberia correr (script borrado, desactivado o juego fuera de foco).
         for (key, r) in runs.iter() {
-            let still = scripts.iter().zip(&active).any(|(s, a)| *a && &s.key == key);
+            let still = scripts
+                .iter()
+                .zip(&active)
+                .any(|(s, a)| *a && &s.key == key);
             if !still {
                 r.cancel.store(true, Ordering::Relaxed);
             }
@@ -469,7 +484,9 @@ mod tests {
     }
 
     fn combo(b: &[Button]) -> TriggerKind {
-        TriggerKind::Combo { buttons: b.to_vec() }
+        TriggerKind::Combo {
+            buttons: b.to_vec(),
+        }
     }
 
     #[test]
@@ -479,9 +496,17 @@ mod tests {
         let mut e = Evaluator::default();
         assert!(e.update(&tr, &[true], &pad(&[]), 0).is_empty());
         assert!(e.update(&tr, &[true], &pad(&[Button::L1]), 10).is_empty());
-        assert_eq!(e.update(&tr, &[true], &pad(&[Button::L1, Button::Cross]), 20), vec![TrigEvent::Fire(0)]);
-        assert!(e.update(&tr, &[true], &pad(&[Button::L1, Button::Cross]), 30).is_empty());
-        assert_eq!(e.update(&tr, &[true], &pad(&[Button::L1]), 40), vec![TrigEvent::End(0)]);
+        assert_eq!(
+            e.update(&tr, &[true], &pad(&[Button::L1, Button::Cross]), 20),
+            vec![TrigEvent::Fire(0)]
+        );
+        assert!(e
+            .update(&tr, &[true], &pad(&[Button::L1, Button::Cross]), 30)
+            .is_empty());
+        assert_eq!(
+            e.update(&tr, &[true], &pad(&[Button::L1]), 40),
+            vec![TrigEvent::End(0)]
+        );
     }
 
     #[test]
@@ -498,7 +523,10 @@ mod tests {
         // Solo X: dispara el script corto.
         let mut e = Evaluator::default();
         e.update(&tr, &[true, true], &pad(&[]), 0);
-        assert_eq!(e.update(&tr, &[true, true], &pad(&[Button::Cross]), 10), vec![TrigEvent::Fire(0)]);
+        assert_eq!(
+            e.update(&tr, &[true, true], &pad(&[Button::Cross]), 10),
+            vec![TrigEvent::Fire(0)]
+        );
         // Si el grande esta inactivo, el chico se dispara igual.
         let mut e = Evaluator::default();
         e.update(&tr, &[true, false], &pad(&[Button::L1]), 0);
@@ -514,7 +542,9 @@ mod tests {
         let tr: Vec<&TriggerKind> = t.iter().collect();
         let mut e = Evaluator::default();
         e.update(&tr, &[false], &pad(&[]), 0);
-        assert!(e.update(&tr, &[false], &pad(&[Button::Cross]), 10).is_empty());
+        assert!(e
+            .update(&tr, &[false], &pad(&[Button::Cross]), 10)
+            .is_empty());
     }
 
     #[test]
@@ -523,39 +553,73 @@ mod tests {
         let tr: Vec<&TriggerKind> = t.iter().collect();
         let mut e = Evaluator::default();
         e.reset(&tr, &pad(&[Button::Cross]));
-        assert!(e.update(&tr, &[true], &pad(&[Button::Cross]), 10).is_empty());
+        assert!(e
+            .update(&tr, &[true], &pad(&[Button::Cross]), 10)
+            .is_empty());
     }
 
     #[test]
     fn hold_fires_after_time() {
-        let t = [TriggerKind::Hold { button: Button::Circle, ms: 500 }];
+        let t = [TriggerKind::Hold {
+            button: Button::Circle,
+            ms: 500,
+        }];
         let tr: Vec<&TriggerKind> = t.iter().collect();
         let mut e = Evaluator::default();
         e.update(&tr, &[true], &pad(&[]), 0);
-        assert!(e.update(&tr, &[true], &pad(&[Button::Circle]), 100).is_empty());
-        assert!(e.update(&tr, &[true], &pad(&[Button::Circle]), 599).is_empty());
-        assert_eq!(e.update(&tr, &[true], &pad(&[Button::Circle]), 600), vec![TrigEvent::Fire(0)]);
-        assert!(e.update(&tr, &[true], &pad(&[Button::Circle]), 900).is_empty());
-        assert_eq!(e.update(&tr, &[true], &pad(&[]), 950), vec![TrigEvent::End(0)]);
+        assert!(e
+            .update(&tr, &[true], &pad(&[Button::Circle]), 100)
+            .is_empty());
+        assert!(e
+            .update(&tr, &[true], &pad(&[Button::Circle]), 599)
+            .is_empty());
+        assert_eq!(
+            e.update(&tr, &[true], &pad(&[Button::Circle]), 600),
+            vec![TrigEvent::Fire(0)]
+        );
+        assert!(e
+            .update(&tr, &[true], &pad(&[Button::Circle]), 900)
+            .is_empty());
+        assert_eq!(
+            e.update(&tr, &[true], &pad(&[]), 950),
+            vec![TrigEvent::End(0)]
+        );
         // Toque corto: nada.
-        assert!(e.update(&tr, &[true], &pad(&[Button::Circle]), 1000).is_empty());
+        assert!(e
+            .update(&tr, &[true], &pad(&[Button::Circle]), 1000)
+            .is_empty());
         assert!(e.update(&tr, &[true], &pad(&[]), 1100).is_empty());
     }
 
     #[test]
     fn double_tap() {
-        let t = [TriggerKind::DoubleTap { button: Button::Square, max_gap_ms: 300 }];
+        let t = [TriggerKind::DoubleTap {
+            button: Button::Square,
+            max_gap_ms: 300,
+        }];
         let tr: Vec<&TriggerKind> = t.iter().collect();
         let mut e = Evaluator::default();
         e.update(&tr, &[true], &pad(&[]), 0);
-        assert!(e.update(&tr, &[true], &pad(&[Button::Square]), 10).is_empty());
+        assert!(e
+            .update(&tr, &[true], &pad(&[Button::Square]), 10)
+            .is_empty());
         assert!(e.update(&tr, &[true], &pad(&[]), 80).is_empty());
-        assert_eq!(e.update(&tr, &[true], &pad(&[Button::Square]), 200), vec![TrigEvent::Fire(0)]);
-        assert_eq!(e.update(&tr, &[true], &pad(&[]), 250), vec![TrigEvent::End(0)]);
+        assert_eq!(
+            e.update(&tr, &[true], &pad(&[Button::Square]), 200),
+            vec![TrigEvent::Fire(0)]
+        );
+        assert_eq!(
+            e.update(&tr, &[true], &pad(&[]), 250),
+            vec![TrigEvent::End(0)]
+        );
         // Toques muy separados: no.
-        assert!(e.update(&tr, &[true], &pad(&[Button::Square]), 1000).is_empty());
+        assert!(e
+            .update(&tr, &[true], &pad(&[Button::Square]), 1000)
+            .is_empty());
         assert!(e.update(&tr, &[true], &pad(&[]), 1050).is_empty());
-        assert!(e.update(&tr, &[true], &pad(&[Button::Square]), 1500).is_empty());
+        assert!(e
+            .update(&tr, &[true], &pad(&[Button::Square]), 1500)
+            .is_empty());
     }
 
     #[test]
@@ -565,14 +629,24 @@ mod tests {
         let mut e = Evaluator::default();
         e.update(&tr, &[true], &pad(&[]), 0);
         assert!(e.update(&tr, &[true], &pad(&[Button::R1]), 10).is_empty());
-        assert_eq!(e.update(&tr, &[true], &pad(&[]), 20), vec![TrigEvent::Fire(0)]);
+        assert_eq!(
+            e.update(&tr, &[true], &pad(&[]), 20),
+            vec![TrigEvent::Fire(0)]
+        );
     }
 
     #[test]
     fn stick_and_trigger() {
         let t = [
-            TriggerKind::Stick { stick: Stick::Right, dir: Dir8::Up, min_mag: 0.6 },
-            TriggerKind::Trigger { trigger: Trigger::R2, threshold: 200 },
+            TriggerKind::Stick {
+                stick: Stick::Right,
+                dir: Dir8::Up,
+                min_mag: 0.6,
+            },
+            TriggerKind::Trigger {
+                trigger: Trigger::R2,
+                threshold: 200,
+            },
         ];
         let tr: Vec<&TriggerKind> = t.iter().collect();
         let a = [true, true];
@@ -597,10 +671,12 @@ mod tests {
     struct Rec(Vec<String>);
     impl Sink for Rec {
         fn key(&mut self, k: Key, down: bool) {
-            self.0.push(format!("{}{}", k.name(), if down { "v" } else { "^" }));
+            self.0
+                .push(format!("{}{}", k.name(), if down { "v" } else { "^" }));
         }
         fn mouse_button(&mut self, b: MouseButton, down: bool) {
-            self.0.push(format!("{:?}{}", b, if down { "v" } else { "^" }));
+            self.0
+                .push(format!("{:?}{}", b, if down { "v" } else { "^" }));
         }
         fn mouse_move(&mut self, dx: i32, dy: i32) {
             self.0.push(format!("move{dx},{dy}"));
@@ -617,9 +693,21 @@ mod tests {
     #[test]
     fn runs_steps_in_order() {
         let steps = vec![
-            step(0, Action::KeyTap { key: Key(0x41), hold_ms: 5 }),
+            step(
+                0,
+                Action::KeyTap {
+                    key: Key(0x41),
+                    hold_ms: 5,
+                },
+            ),
             step(5, Action::KeyDown { key: Key(0xA0) }),
-            step(0, Action::MouseClick { button: MouseButton::Left, hold_ms: 1 }),
+            step(
+                0,
+                Action::MouseClick {
+                    button: MouseButton::Left,
+                    hold_ms: 1,
+                },
+            ),
             step(0, Action::KeyUp { key: Key(0xA0) }),
             step(0, Action::MouseMove { dx: 3, dy: -2 }),
             step(0, Action::Wheel { delta: 120 }),
@@ -631,7 +719,16 @@ mod tests {
         assert!(t.elapsed() >= Duration::from_millis(10));
         assert_eq!(
             rec.0,
-            vec!["Av", "A^", "ShiftIzqv", "Leftv", "Left^", "ShiftIzq^", "move3,-2", "wheel120"]
+            vec![
+                "Av",
+                "A^",
+                "ShiftIzqv",
+                "Leftv",
+                "Left^",
+                "ShiftIzq^",
+                "move3,-2",
+                "wheel120"
+            ]
         );
         assert!(flags.done.load(Ordering::Relaxed));
     }
@@ -640,7 +737,12 @@ mod tests {
     fn cancel_releases_held_keys() {
         let steps = vec![
             step(0, Action::KeyDown { key: Key(0x57) }),
-            step(0, Action::MouseDown { button: MouseButton::Right }),
+            step(
+                0,
+                Action::MouseDown {
+                    button: MouseButton::Right,
+                },
+            ),
             step(10_000, Action::KeyUp { key: Key(0x57) }),
         ];
         let flags = RunFlags::default();
@@ -658,7 +760,13 @@ mod tests {
 
     #[test]
     fn loop_stops_gracefully() {
-        let steps = vec![step(5, Action::KeyTap { key: Key(0x31), hold_ms: 1 })];
+        let steps = vec![step(
+            5,
+            Action::KeyTap {
+                key: Key(0x31),
+                hold_ms: 1,
+            },
+        )];
         let flags = RunFlags::default();
         let f = flags.clone();
         let h = std::thread::spawn(move || {
@@ -676,7 +784,10 @@ mod tests {
     fn activity_by_game_mode() {
         let mut s = EngineScript {
             key: "g/s".into(),
-            script: Script { enabled: true, ..Default::default() },
+            script: Script {
+                enabled: true,
+                ..Default::default()
+            },
             game_mode: GameMode::Foreground,
             game_exe: "GTA5.exe".into(),
         };

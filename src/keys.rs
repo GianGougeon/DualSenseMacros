@@ -61,8 +61,8 @@ const NAMED: &[(&str, u16)] = &[
 
 /// Teclas que llevan el flag "extendido" al enviarse por scancode.
 const EXTENDED: &[u16] = &[
-    0xA3, 0xA5, 0x5B, 0x5C, 0x5D, 0x25, 0x26, 0x27, 0x28, 0x2D, 0x2E, 0x24, 0x23, 0x21, 0x22,
-    0x90, 0x6F, 0x2C,
+    0xA3, 0xA5, 0x5B, 0x5C, 0x5D, 0x25, 0x26, 0x27, 0x28, 0x2D, 0x2E, 0x24, 0x23, 0x21, 0x22, 0x90,
+    0x6F, 0x2C,
 ];
 
 impl Key {
@@ -138,7 +138,8 @@ impl Serialize for Key {
 impl<'de> Deserialize<'de> for Key {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let s = String::deserialize(d)?;
-        Key::from_name(&s).ok_or_else(|| serde::de::Error::custom(format!("tecla desconocida: {s}")))
+        Key::from_name(&s)
+            .ok_or_else(|| serde::de::Error::custom(format!("tecla desconocida: {s}")))
     }
 }
 

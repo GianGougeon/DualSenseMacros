@@ -326,9 +326,15 @@ mod tests {
     #[test]
     fn parses_usb_full_report() {
         let s = parse_report(&usb_report(), Connection::Usb).unwrap();
-        assert_eq!((s.lx, s.ly, s.rx, s.ry, s.l2, s.r2), (128, 0, 255, 128, 10, 200));
+        assert_eq!(
+            (s.lx, s.ly, s.rx, s.ry, s.l2, s.r2),
+            (128, 0, 255, 128, 10, 200)
+        );
         let pressed: Vec<_> = s.buttons.iter().collect();
-        assert_eq!(pressed, vec![Button::Cross, Button::L1, Button::R2, Button::Ps]);
+        assert_eq!(
+            pressed,
+            vec![Button::Cross, Button::L1, Button::R2, Button::Ps]
+        );
         assert_eq!(s.battery, Some(70));
     }
 

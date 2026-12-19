@@ -42,7 +42,11 @@ pub enum TriggerKind {
     /// Al soltar un boton.
     Release { button: Button },
     /// Stick inclinado hacia una direccion (magnitud 0..1).
-    Stick { stick: Stick, dir: Dir8, min_mag: f32 },
+    Stick {
+        stick: Stick,
+        dir: Dir8,
+        min_mag: f32,
+    },
     /// Gatillo analogico pasando un umbral (0..255).
     Trigger { trigger: Trigger, threshold: u8 },
 }
@@ -63,7 +67,11 @@ impl TriggerKind {
                 if buttons.is_empty() {
                     "(sin botones)".into()
                 } else {
-                    buttons.iter().map(|b| b.label()).collect::<Vec<_>>().join(" + ")
+                    buttons
+                        .iter()
+                        .map(|b| b.label())
+                        .collect::<Vec<_>>()
+                        .join(" + ")
                 }
             }
             TriggerKind::Hold { button, ms } => format!("Mantener {} {} ms", button.label(), ms),
@@ -89,23 +97,40 @@ pub enum RunMode {
     Toggle,
 }
 
-
 /// Accion de un paso.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Action {
     /// Presiona y suelta la tecla, manteniendola `hold_ms`.
-    KeyTap { key: Key, hold_ms: u32 },
-    KeyDown { key: Key },
-    KeyUp { key: Key },
-    MouseClick { button: MouseButton, hold_ms: u32 },
-    MouseDown { button: MouseButton },
-    MouseUp { button: MouseButton },
-    MouseMove { dx: i32, dy: i32 },
-    Wheel { delta: i32 },
+    KeyTap {
+        key: Key,
+        hold_ms: u32,
+    },
+    KeyDown {
+        key: Key,
+    },
+    KeyUp {
+        key: Key,
+    },
+    MouseClick {
+        button: MouseButton,
+        hold_ms: u32,
+    },
+    MouseDown {
+        button: MouseButton,
+    },
+    MouseUp {
+        button: MouseButton,
+    },
+    MouseMove {
+        dx: i32,
+        dy: i32,
+    },
+    Wheel {
+        delta: i32,
+    },
     /// Solo espera (usa la espera del paso).
     Wait,
 }
-
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Step {
@@ -247,7 +272,9 @@ impl Library {
             let mut scripts = Vec::new();
             for f in std::fs::read_dir(&dir)? {
                 let path = f?.path();
-                let is_json = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("json"));
+                let is_json = path
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("json"));
                 if !is_json || path.file_name().is_some_and(|n| n == GAME_FILE) {
                     continue;
                 }
@@ -297,7 +324,11 @@ impl Library {
         write_json(&self.game_dir(&game.name).join(GAME_FILE), &game.config)?;
         self.games.push(game);
         self.games.sort_by_key(|g| g.name.to_lowercase());
-        Ok(self.games.iter().position(|g| g.name == folder).unwrap_or(0))
+        Ok(self
+            .games
+            .iter()
+            .position(|g| g.name == folder)
+            .unwrap_or(0))
     }
 
     pub fn rename_game(&mut self, gi: usize, new_name: &str) -> io::Result<()> {
@@ -306,7 +337,10 @@ impl Library {
             return Ok(());
         }
         if self.game_dir(&target).exists() {
-            return Err(io::Error::new(io::ErrorKind::AlreadyExists, "ya existe un juego con ese nombre"));
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "ya existe un juego con ese nombre",
+            ));
         }
         std::fs::rename(self.game_dir(&self.games[gi].name), self.game_dir(&target))?;
         self.games[gi].name = target;
@@ -484,13 +518,24 @@ mod tests {
         lib.save_game_config(gi).unwrap();
 
         let mut again = Library::load(root.clone()).unwrap();
-        let g = again.games.iter().position(|g| g.name == "Elden Ring").unwrap();
+        let g = again
+            .games
+            .iter()
+            .position(|g| g.name == "Elden Ring")
+            .unwrap();
         assert_eq!(again.games[g].config.mode, GameMode::Off);
-        let names: Vec<_> = again.games[g].scripts.iter().map(|s| s.name.clone()).collect();
+        let names: Vec<_> = again.games[g]
+            .scripts
+            .iter()
+            .map(|s| s.name.clone())
+            .collect();
         assert_eq!(names, vec!["Nuevo script", "Rodar"]);
 
         again.delete_script(g, 0).unwrap();
-        assert_eq!(std::fs::read_dir(root.join("Elden Ring")).unwrap().count(), 2);
+        assert_eq!(
+            std::fs::read_dir(root.join("Elden Ring")).unwrap().count(),
+            2
+        );
         again.rename_game(g, "ER").unwrap();
         assert!(root.join("ER").exists());
         again.delete_game(g).unwrap();

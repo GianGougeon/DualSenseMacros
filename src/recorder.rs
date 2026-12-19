@@ -34,10 +34,12 @@ fn compress(steps: Vec<Step>) -> Vec<Step> {
     while i < steps.len() {
         if let Some(next) = steps.get(i + 1) {
             let merged = match (&steps[i].action, &next.action) {
-                (Action::KeyDown { key: a }, Action::KeyUp { key: b }) if a == b => Some(Action::KeyTap {
-                    key: *a,
-                    hold_ms: next.delay_ms,
-                }),
+                (Action::KeyDown { key: a }, Action::KeyUp { key: b }) if a == b => {
+                    Some(Action::KeyTap {
+                        key: *a,
+                        hold_ms: next.delay_ms,
+                    })
+                }
                 (Action::MouseDown { button: a }, Action::MouseUp { button: b }) if a == b => {
                     Some(Action::MouseClick {
                         button: *a,
@@ -313,7 +315,13 @@ fn clean_recording(events: Vec<(u64, Action)>) -> Vec<(u64, Action)> {
         out.push((t, a));
     }
     // Clic izquierdo final sin soltar (el boton "Detener" se suelta despues de parar).
-    if let Some((_, Action::MouseDown { button: MouseButton::Left })) = out.last() {
+    if let Some((
+        _,
+        Action::MouseDown {
+            button: MouseButton::Left,
+        },
+    )) = out.last()
+    {
         out.pop();
         down_btns.retain(|b| *b != MouseButton::Left);
     }
@@ -440,17 +448,35 @@ mod win {
         }
         let t = ctx.start.elapsed().as_millis() as u64;
         let hi = (info.mouseData >> 16) as u16;
-        let xbtn = if hi == 2 { MouseButton::X2 } else { MouseButton::X1 };
+        let xbtn = if hi == 2 {
+            MouseButton::X2
+        } else {
+            MouseButton::X1
+        };
         let action = match msg {
-            0x0201 => Action::MouseDown { button: MouseButton::Left },
-            0x0202 => Action::MouseUp { button: MouseButton::Left },
-            0x0204 => Action::MouseDown { button: MouseButton::Right },
-            0x0205 => Action::MouseUp { button: MouseButton::Right },
-            0x0207 => Action::MouseDown { button: MouseButton::Middle },
-            0x0208 => Action::MouseUp { button: MouseButton::Middle },
+            0x0201 => Action::MouseDown {
+                button: MouseButton::Left,
+            },
+            0x0202 => Action::MouseUp {
+                button: MouseButton::Left,
+            },
+            0x0204 => Action::MouseDown {
+                button: MouseButton::Right,
+            },
+            0x0205 => Action::MouseUp {
+                button: MouseButton::Right,
+            },
+            0x0207 => Action::MouseDown {
+                button: MouseButton::Middle,
+            },
+            0x0208 => Action::MouseUp {
+                button: MouseButton::Middle,
+            },
             0x020B => Action::MouseDown { button: xbtn },
             0x020C => Action::MouseUp { button: xbtn },
-            WM_MOUSEWHEEL => Action::Wheel { delta: hi as i16 as i32 },
+            WM_MOUSEWHEEL => Action::Wheel {
+                delta: hi as i16 as i32,
+            },
             WM_MOUSEMOVE => {
                 let pt = (info.pt.x, info.pt.y);
                 let prev = ctx.last_pt.replace(pt);
@@ -506,8 +532,20 @@ mod tests {
         assert_eq!(
             steps,
             vec![
-                Step { delay_ms: 0, action: Action::KeyTap { key: Key(0x20), hold_ms: 80 } },
-                Step { delay_ms: 220, action: Action::MouseClick { button: MouseButton::Left, hold_ms: 100 } },
+                Step {
+                    delay_ms: 0,
+                    action: Action::KeyTap {
+                        key: Key(0x20),
+                        hold_ms: 80
+                    }
+                },
+                Step {
+                    delay_ms: 220,
+                    action: Action::MouseClick {
+                        button: MouseButton::Left,
+                        hold_ms: 100
+                    }
+                },
             ]
         );
     }
@@ -518,25 +556,56 @@ mod tests {
         r.feed_at(&pad(&[]), 10); // L1 ya estaba presionado: se ignora su suelta
         r.feed_at(&pad(&[Button::R1]), 50);
         let steps = pad_events_to_steps(&r.events, &|_| Target::Key(Key(0x41)));
-        assert_eq!(steps, vec![Step { delay_ms: 0, action: Action::KeyTap { key: Key(0x41), hold_ms: 0 } }]);
+        assert_eq!(
+            steps,
+            vec![Step {
+                delay_ms: 0,
+                action: Action::KeyTap {
+                    key: Key(0x41),
+                    hold_ms: 0
+                }
+            }]
+        );
     }
 
     #[test]
     fn cleans_keyboard_recording() {
         let ev = vec![
-            (0, Action::MouseUp { button: MouseButton::Left }), // clic de "Grabar"
+            (
+                0,
+                Action::MouseUp {
+                    button: MouseButton::Left,
+                },
+            ), // clic de "Grabar"
             (100, Action::KeyDown { key: Key(0x57) }),
             (300, Action::KeyUp { key: Key(0x57) }),
             (350, Action::KeyDown { key: Key(0xA0) }),
-            (500, Action::MouseDown { button: MouseButton::Left }), // clic de "Detener"
+            (
+                500,
+                Action::MouseDown {
+                    button: MouseButton::Left,
+                },
+            ), // clic de "Detener"
         ];
         let cleaned = clean_recording(ev);
         let steps = timed_to_steps(&cleaned);
         assert_eq!(
             steps,
             vec![
-                Step { delay_ms: 0, action: Action::KeyTap { key: Key(0x57), hold_ms: 200 } },
-                Step { delay_ms: 50, action: Action::KeyTap { key: Key(0xA0), hold_ms: 0 } },
+                Step {
+                    delay_ms: 0,
+                    action: Action::KeyTap {
+                        key: Key(0x57),
+                        hold_ms: 200
+                    }
+                },
+                Step {
+                    delay_ms: 50,
+                    action: Action::KeyTap {
+                        key: Key(0xA0),
+                        hold_ms: 0
+                    }
+                },
             ]
         );
     }
