@@ -5,7 +5,7 @@ edition = "2021"
 description = "Macros de teclado y raton disparadas desde un DualSense (PS5) en PC"
 
 [dependencies]
-eframe = "0.38"
+slint = "1.19"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 dirs = "7"
@@ -22,6 +22,9 @@ windows-sys = { version = "0.61", features = [
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+[build-dependencies]
+slint-build = "1.19"
 
 [profile.release]
 strip = true

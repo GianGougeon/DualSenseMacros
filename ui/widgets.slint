@@ -1,0 +1,320 @@
+// Piezas reutilizables con transiciones suaves.
+
+import { ComboBox } from "std-widgets.slint";
+import { Theme } from "state.slint";
+
+// Glifo de "Segoe Fluent Icons".
+export component Icon inherits Text {
+    font-family: Theme.icons;
+    font-size: 14px;
+    color: Theme.text-dim;
+    horizontal-alignment: center;
+    vertical-alignment: center;
+}
+
+// Boton cuadrado solo con icono.
+export component IconButton inherits Rectangle {
+    in property <string> icon;
+    in property <bool> enabled: true;
+    in property <bool> danger;
+    in property <string> hint;
+    callback clicked;
+    width: 28px;
+    height: 28px;
+    border-radius: 6px;
+    background: !enabled ? transparent : ta.pressed ? Theme.raised.darker(0.2) : ta.has-hover ? (danger ? #f0545c26 : Theme.raised) : transparent;
+    animate background { duration: 140ms; easing: ease-out; }
+    Icon {
+        text: root.icon;
+        color: !root.enabled ? Theme.text-faint.transparentize(0.5) : ta.has-hover ? (root.danger ? Theme.danger : Theme.text) : Theme.text-dim;
+        animate color { duration: 140ms; }
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    accessible-role: button;
+    accessible-label: hint;
+}
+
+// Boton con icono y texto, en variantes normal / acento / peligro.
+export component ActionButton inherits Rectangle {
+    in property <string> icon;
+    in property <string> text;
+    in property <bool> primary;
+    in property <bool> danger;
+    in property <bool> enabled: true;
+    in property <bool> active;
+    callback clicked;
+    height: 32px;
+    min-width: lay.preferred-width;
+    border-radius: 7px;
+    property <color> base: primary ? Theme.accent : danger ? #f0545c22 : active ? Theme.accent-soft : Theme.raised;
+    background: !enabled ? Theme.raised.transparentize(0.5) : ta.pressed ? base.darker(0.25) : ta.has-hover ? base.brighter(0.15) : base;
+    animate background { duration: 150ms; easing: ease-out; }
+    border-width: 1px;
+    border-color: primary ? Theme.accent.brighter(0.2) : danger ? #f0545c55 : active ? Theme.accent : Theme.border;
+    animate border-color { duration: 150ms; }
+    lay := HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 7px;
+        alignment: center;
+        if root.icon != "" : Icon {
+            text: root.icon;
+            color: root.primary ? white : root.danger ? Theme.danger : root.active ? Theme.accent.brighter(0.4) : Theme.text;
+        }
+        Text {
+            text: root.text;
+            vertical-alignment: center;
+            font-size: 13px;
+            font-weight: root.primary ? 600 : 500;
+            color: !root.enabled ? Theme.text-faint : root.primary ? white : root.danger ? Theme.danger : Theme.text;
+        }
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    accessible-role: button;
+    accessible-label: text;
+}
+
+// Tarjeta con borde suave.
+export component Card inherits Rectangle {
+    background: Theme.card;
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: Theme.border;
+}
+
+export component SectionTitle inherits HorizontalLayout {
+    in property <string> icon;
+    in property <string> text;
+    in property <string> subtitle;
+    spacing: 8px;
+    alignment: start;
+    Icon {
+        text: root.icon;
+        font-size: 16px;
+        color: Theme.accent.brighter(0.3);
+    }
+    Text {
+        text: root.text;
+        font-size: 15px;
+        font-weight: 650;
+        color: Theme.text;
+        vertical-alignment: center;
+    }
+    if root.subtitle != "" : Text {
+        text: root.subtitle;
+        font-size: 12px;
+        color: Theme.text-faint;
+        vertical-alignment: center;
+    }
+}
+
+// Punto de estado que "respira" mientras esta activo.
+export component PulseDot inherits Rectangle {
+    in property <color> tint: Theme.success;
+    in property <bool> pulsing: true;
+    width: 10px;
+    height: 10px;
+    Rectangle {
+        width: 10px;
+        height: 10px;
+        border-radius: 5px;
+        background: root.tint;
+    }
+    if root.pulsing : Rectangle {
+        property <float> t: mod(animation-tick() / 1800ms, 1);
+        width: 10px + 10px * t;
+        height: self.width;
+        border-radius: self.width / 2;
+        background: transparent;
+        border-width: 1.5px;
+        border-color: root.tint.transparentize(t);
+    }
+}
+
+// Etiqueta pequena redondeada.
+export component Badge inherits Rectangle {
+    in property <string> text;
+    in property <color> tint: Theme.text-dim;
+    height: 20px;
+    width: txt.preferred-width + 16px;
+    border-radius: 10px;
+    background: root.tint.transparentize(0.85);
+    txt := Text {
+        text: root.text;
+        font-size: 11px;
+        font-weight: 600;
+        color: root.tint;
+        vertical-alignment: center;
+        horizontal-alignment: center;
+    }
+}
+
+// Interruptor de pestanas simples (segmented control).
+export component Segmented inherits Rectangle {
+    in property <[string]> options;
+    in property <int> current;
+    // Ancho minimo de cada opcion: se elige segun el texto mas largo.
+    in property <length> segment-width: 96px;
+    callback picked(int);
+    height: 32px;
+    min-width: root.options.length * root.segment-width + 6px;
+    preferred-width: self.min-width;
+    border-radius: 8px;
+    background: Theme.bg;
+    border-width: 1px;
+    border-color: Theme.border;
+    property <length> seg-w: (self.width - 6px) / max(1, options.length);
+    // Indicador que se desliza bajo la opcion elegida.
+    Rectangle {
+        x: 3px + root.current * root.seg-w;
+        y: 3px;
+        width: root.seg-w;
+        height: parent.height - 6px;
+        border-radius: 6px;
+        background: Theme.accent;
+        animate x { duration: 220ms; easing: ease-in-out; }
+    }
+    for opt[i] in root.options : Rectangle {
+        x: 3px + i * root.seg-w;
+        y: 3px;
+        width: root.seg-w;
+        height: parent.height - 6px;
+        Text {
+            x: 8px;
+            width: parent.width - 16px;
+            text: opt;
+            overflow: elide;
+            font-size: 12px;
+            font-weight: i == root.current ? 600 : 500;
+            color: i == root.current ? white : seg-ta.has-hover ? Theme.text : Theme.text-dim;
+            animate color { duration: 150ms; }
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        seg-ta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.picked(i); }
+        }
+    }
+}
+
+
+// Campo numerico compacto: texto editable, unidad dentro de la caja,
+// flechas chicas y rueda del raton. Sigue al valor de origen.
+export component NumField inherits Rectangle {
+    in property <int> source;
+    in property <int> minimum: 0;
+    in property <int> maximum: 100;
+    in property <int> step: 1;
+    in property <string> unit;
+    callback edited(int);
+    property <bool> hovered: ta.has-hover || up.has-hover || down.has-hover;
+
+    width: 104px;
+    height: 32px;
+    border-radius: 7px;
+    background: input.has-focus ? Theme.bg : hovered ? Theme.card-hover : Theme.raised;
+    border-width: 1px;
+    border-color: input.has-focus ? Theme.accent : Theme.border;
+    animate background, border-color { duration: 140ms; easing: ease-out; }
+
+    changed source => {
+        if (!input.has-focus) { input.text = root.source; }
+    }
+
+    function clampv(v: int) -> int { return max(root.minimum, min(root.maximum, v)); }
+    function commit() {
+        if (input.text.is-float()) {
+            let v = clampv(round(input.text.to-float()));
+            input.text = v;
+            if (v != root.source) { root.edited(v); }
+        } else {
+            input.text = root.source;
+        }
+    }
+    function bump(d: int) {
+        let v = clampv(root.source + d * root.step);
+        input.text = v;
+        if (v != root.source) { root.edited(v); }
+    }
+
+    ta := TouchArea {
+        mouse-cursor: text;
+        clicked => { input.focus(); }
+        scroll-event(e) => {
+            if (e.delta-y > 0) { root.bump(1); return accept; }
+            if (e.delta-y < 0) { root.bump(-1); return accept; }
+            return reject;
+        }
+    }
+    input := TextInput {
+        x: 10px;
+        width: parent.width - 10px - unit-text.width - 26px;
+        height: parent.height;
+        vertical-alignment: center;
+        text: root.source;
+        input-type: InputType.number;
+        color: Theme.text;
+        font-size: 13px;
+        selection-background-color: Theme.accent.transparentize(0.4);
+        single-line: true;
+        accepted => { root.commit(); }
+        changed has-focus => {
+            if (!self.has-focus) { root.commit(); }
+        }
+    }
+    unit-text := Text {
+        x: parent.width - self.width - 24px;
+        text: root.unit;
+        font-size: 11px;
+        color: Theme.text-faint;
+        vertical-alignment: center;
+        height: parent.height;
+    }
+    Rectangle {
+        x: parent.width - 20px;
+        width: 18px;
+        height: parent.height;
+        up := TouchArea {
+            y: 2px;
+            height: parent.height / 2 - 2px;
+            clicked => { root.bump(1); }
+            Rectangle {
+                border-radius: 4px;
+                background: up.pressed ? Theme.accent-soft : up.has-hover ? Theme.border : transparent;
+                Text { text: "\u{E70E}"; font-family: Theme.icons; font-size: 8px; color: up.has-hover ? Theme.text : Theme.text-dim; }
+            }
+        }
+        down := TouchArea {
+            y: parent.height / 2;
+            height: parent.height / 2 - 2px;
+            clicked => { root.bump(-1); }
+            Rectangle {
+                border-radius: 4px;
+                background: down.pressed ? Theme.accent-soft : down.has-hover ? Theme.border : transparent;
+                Text { text: "\u{E70D}"; font-family: Theme.icons; font-size: 8px; color: down.has-hover ? Theme.text : Theme.text-dim; }
+            }
+        }
+    }
+}
+
+// ComboBox con la misma idea: el indice sigue al dato de origen.
+export component IndexCombo inherits HorizontalLayout {
+    in property <int> source;
+    in property <[string]> model;
+    callback picked(int);
+    changed source => { cb.current-index = root.source; }
+    cb := ComboBox {
+        model: root.model;
+        current-index: root.source;
+        selected => { root.picked(self.current-index); }
+    }
+}

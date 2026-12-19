@@ -1,0 +1,198 @@
+// Estado compartido entre la interfaz y Rust.
+
+export struct TreeRow {
+    is-game: bool,
+    game: int,
+    script: int,
+    name: string,
+    detail: string,
+    enabled: bool,
+    running: bool,
+    active-now: bool,
+    expanded: bool,
+    selected: bool,
+}
+
+// kind: 0 tecla, 1 tecla abajo, 2 tecla arriba, 3 clic, 4 raton abajo,
+// 5 raton arriba, 6 mover raton, 7 rueda, 8 esperar
+export struct StepRow {
+    kind: int,
+    delay: int,
+    key: string,
+    mouse: int,
+    hold: int,
+    dx: int,
+    dy: int,
+    delta: int,
+    capturing: bool,
+}
+
+export struct MapRow {
+    input: string,
+    target: string,
+}
+
+export global Theme {
+    out property <color> bg: #131418;
+    out property <color> sidebar: #1a1b20;
+    out property <color> card: #202228;
+    out property <color> card-hover: #282a31;
+    out property <color> raised: #2b2e36;
+    out property <color> border: #2e3139;
+    out property <color> text: #e9ebef;
+    out property <color> text-dim: #9ba1ab;
+    out property <color> text-faint: #6b717c;
+    out property <color> accent: #3d7eff;
+    out property <color> accent-soft: #3d7eff2e;
+    out property <color> pressed: #ffbe0b;
+    out property <color> danger: #f0545c;
+    out property <color> success: #2ecc71;
+    out property <length> radius: 10px;
+    out property <string> icons: "Segoe Fluent Icons";
+}
+
+export global App {
+    // Barra superior
+    in property <string> conn-text: "Buscando mando...";
+    in property <bool> conn-ok;
+    in property <string> battery;
+    in property <string> fg-exe;
+    in-out property <bool> macros-enabled: true;
+    in property <string> stop-key-name: "F12";
+
+    // Lista
+    in property <[TreeRow]> tree;
+
+    // Juego seleccionado
+    in property <bool> has-game;
+    in property <string> game-name;
+    in property <int> game-mode;
+    in-out property <string> game-exe;
+    in property <bool> game-active-now;
+    in property <string> detect-text;
+
+    // Script seleccionado
+    in property <bool> has-script;
+    in-out property <string> s-name;
+    in-out property <bool> s-enabled;
+    in property <int> trig-kind;
+    in property <string> trig-desc;
+    in property <[bool]> sel-buttons: [false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false];
+    in-out property <int> hold-ms;
+    in-out property <int> gap-ms;
+    in property <bool> stick-right;
+    in property <int> stick-dir;
+    in property <bool> stick-matching;
+    in-out property <float> stick-mag;
+    in property <bool> trig-r2;
+    in-out property <float> threshold;
+    in property <int> run-mode;
+    in-out property <bool> cancel-release;
+    in property <[StepRow]> steps;
+    in property <string> total-text;
+    in property <bool> running-now;
+
+    // Mando en vivo
+    in property <[bool]> pressed: [false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false];
+    in property <float> lx;
+    in property <float> ly;
+    in property <float> rx;
+    in property <float> ry;
+    in property <float> l2;
+    in property <float> r2;
+
+    // Grabacion
+    in-out property <bool> opt-mouse;
+    in-out property <bool> opt-moves;
+
+    // Dialogos: 0 ninguno, 1 confirmar borrado, 3 cuenta regresiva, 4 probando,
+    // 5 grabando teclado, 6 grabando mando, 7 asignar teclas, 8 resultado,
+    // 9 nuevo juego, 10 renombrar juego
+    in property <int> dialog;
+    in property <bool> dialog-open;
+    in property <string> dialog-title;
+    in property <string> dialog-text;
+    in-out property <string> dialog-input;
+    in property <int> rec-count;
+    in property <[MapRow]> mapping;
+
+    // Selector de teclas
+    in property <bool> picker-open;
+    in property <bool> picker-allow-mouse;
+    in property <bool> picker-capturing;
+    in property <[string]> key-names;
+    in property <[string]> mouse-names;
+
+    // Aviso flotante
+    in property <string> toast-text;
+    in property <bool> toast-error;
+    in property <bool> toast-visible;
+
+    callback toggle-macros(bool);
+    callback stop-all();
+    callback open-folder();
+    callback reload();
+
+    callback select-game(int);
+    callback toggle-expand(int);
+    callback select-script(int, int);
+    callback toggle-script(int, int, bool);
+    callback ask-new-game();
+    callback ask-rename-game();
+    callback ask-delete-game();
+    callback new-script();
+    callback duplicate-script();
+    callback ask-delete-script();
+    callback set-game-mode(int);
+    callback set-game-exe(string);
+    callback detect-exe();
+
+    callback set-name(string);
+    callback set-enabled(bool);
+    callback set-trig-kind(int);
+    callback pad-click(int);
+    callback take-from-pad();
+    callback clear-combo();
+    callback set-hold(int);
+    callback set-gap(int);
+    callback set-stick-right(bool);
+    callback set-dir(int);
+    callback set-mag(float);
+    callback set-r2(bool);
+    callback set-threshold(int);
+    callback set-run-mode(int);
+    callback set-cancel(bool);
+
+    callback add-step(int);
+    callback clear-steps();
+    callback step-delay(int, int);
+    callback step-kind(int, int);
+    callback step-pick-key(int);
+    callback step-capture(int);
+    callback step-mouse(int, int);
+    callback step-hold(int, int);
+    callback step-dx(int, int);
+    callback step-dy(int, int);
+    callback step-delta(int, int);
+    callback step-move(int, int);
+    callback step-dup(int);
+    callback step-remove(int);
+
+    callback record-pad();
+    callback record-kb();
+    callback set-opt-mouse(bool);
+    callback set-opt-moves(bool);
+    callback test-run();
+
+    callback dialog-ok(string);
+    callback dialog-cancel();
+    callback rec-stop();
+    callback map-pick(int);
+    callback result-choice(int);
+
+    callback picker-key(int);
+    callback picker-mouse(int);
+    callback picker-none();
+    callback picker-capture();
+    callback picker-close();
+}

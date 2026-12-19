@@ -1,0 +1,294 @@
+// Dialogos modales, selector de teclas y avisos flotantes.
+
+import { LineEdit } from "std-widgets.slint";
+import { App, Theme } from "state.slint";
+import { ActionButton, Card, Icon, PulseDot } from "widgets.slint";
+import { Controller } from "controller.slint";
+
+component Backdrop inherits Rectangle {
+    in property <bool> open;
+    background: #05060899;
+    opacity: open ? 1 : 0;
+    animate opacity { duration: 180ms; easing: ease-out; }
+    visible: self.opacity > 0.01;
+    // Bloquea los clics a lo que esta detras.
+    TouchArea { }
+}
+
+component DialogText inherits Text {
+    font-size: 13px;
+    color: Theme.text-dim;
+    wrap: word-wrap;
+}
+
+export component Dialogs inherits Rectangle {
+    property <bool> open: App.dialog-open;
+    property <bool> wide: App.dialog == 6 || App.dialog == 7;
+    Backdrop { open: root.open; }
+    card := Card {
+        visible: root.open || self.opacity > 0.01;
+        width: root.wide ? 600px : 460px;
+        height: content.preferred-height;
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2 + (root.open ? 0px : 18px);
+        opacity: root.open ? 1 : 0;
+        animate y { duration: 240ms; easing: ease-out; }
+        animate opacity { duration: 180ms; easing: ease-out; }
+        drop-shadow-blur: 30px;
+        drop-shadow-color: #00000080;
+        background: Theme.card;
+        content := VerticalLayout {
+            padding: 22px;
+            spacing: 14px;
+            HorizontalLayout {
+                spacing: 10px;
+                if App.dialog == 5 || App.dialog == 6 || App.dialog == 4 : PulseDot {
+                    y: (parent.height - self.height) / 2;
+                    tint: App.dialog == 4 ? Theme.pressed : Theme.danger;
+                }
+                Text {
+                    text: App.dialog-title;
+                    font-size: 17px;
+                    font-weight: 700;
+                    color: Theme.text;
+                }
+            }
+            if App.dialog-text != "" : DialogText { text: App.dialog-text; }
+
+            // 1: confirmar borrado
+            if App.dialog == 1 : HorizontalLayout {
+                spacing: 8px;
+                alignment: end;
+                ActionButton { text: "Cancelar"; clicked => { App.dialog-cancel(); } }
+                ActionButton { icon: "\u{E74D}"; text: "Borrar"; danger: true; clicked => { App.dialog-ok(""); } }
+            }
+            // 3: cuenta regresiva de prueba
+            if App.dialog == 3 : HorizontalLayout {
+                alignment: end;
+                ActionButton { text: "Cancelar"; clicked => { App.dialog-cancel(); } }
+            }
+            // 4: probando / 5: grabando teclado
+            if App.dialog == 4 || App.dialog == 5 : HorizontalLayout {
+                alignment: end;
+                ActionButton { icon: "\u{E71A}"; text: "Detener"; primary: true; clicked => { App.rec-stop(); } }
+            }
+            // 6: grabando mando
+            if App.dialog == 6 : VerticalLayout {
+                spacing: 12px;
+                HorizontalLayout {
+                    alignment: center;
+                    Controller {
+                        width: 440px;
+                        interactive: false;
+                        sel: [];
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: end;
+                    ActionButton { text: "Cancelar"; clicked => { App.dialog-cancel(); } }
+                    ActionButton { icon: "\u{E71A}"; text: "Detener y asignar teclas"; primary: true; clicked => { App.rec-stop(); } }
+                }
+            }
+            // 7: asignar teclas a lo grabado
+            if App.dialog == 7 : VerticalLayout {
+                spacing: 6px;
+                for m[i] in App.mapping : Rectangle {
+                    height: 40px;
+                    border-radius: 8px;
+                    background: mta.has-hover ? Theme.card-hover : Theme.bg;
+                    animate background { duration: 140ms; }
+                    mta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { App.map-pick(i); }
+                    }
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        spacing: 10px;
+                        Icon { text: "\u{E7FC}"; }
+                        Text {
+                            text: m.input;
+                            color: Theme.text;
+                            font-size: 13px;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+                        Icon { text: "\u{E72A}"; color: Theme.text-faint; }
+                        Text {
+                            text: m.target;
+                            color: m.target == "(ninguna)" ? Theme.text-faint : Theme.accent.brighter(0.4);
+                            font-size: 13px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                            min-width: 150px;
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: end;
+                    padding-top: 8px;
+                    ActionButton { text: "Cancelar"; clicked => { App.dialog-cancel(); } }
+                    ActionButton { icon: "\u{E73E}"; text: "Crear pasos"; primary: true; clicked => { App.dialog-ok(""); } }
+                }
+            }
+            // 8: resultado de grabacion
+            if App.dialog == 8 : HorizontalLayout {
+                spacing: 8px;
+                alignment: end;
+                ActionButton { text: "Descartar"; clicked => { App.result-choice(3); } }
+                ActionButton { text: "Agregar al final"; clicked => { App.result-choice(2); } }
+                ActionButton { text: "Reemplazar pasos"; primary: true; clicked => { App.result-choice(1); } }
+            }
+            // 9 / 10: nombre de juego
+            if App.dialog == 9 || App.dialog == 10 : VerticalLayout {
+                spacing: 14px;
+                LineEdit {
+                    placeholder-text: "Nombre del juego";
+                    text <=> App.dialog-input;
+                    accepted(t) => { App.dialog-ok(t); }
+                    init => { self.focus(); }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: end;
+                    ActionButton { text: "Cancelar"; clicked => { App.dialog-cancel(); } }
+                    ActionButton { icon: "\u{E73E}"; text: "Aceptar"; primary: true; clicked => { App.dialog-ok(App.dialog-input); } }
+                }
+            }
+        }
+    }
+}
+
+component PickChip inherits Rectangle {
+    in property <string> text;
+    in property <bool> special;
+    callback clicked;
+    border-radius: 6px;
+    background: ta.pressed ? Theme.accent : ta.has-hover ? Theme.accent-soft : Theme.bg;
+    animate background { duration: 120ms; }
+    border-width: 1px;
+    border-color: ta.has-hover ? Theme.accent : Theme.border;
+    animate border-color { duration: 120ms; }
+    Text {
+        text: root.text;
+        font-size: 12px;
+        font-weight: 600;
+        color: root.special ? Theme.accent.brighter(0.4) : Theme.text;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component KeyPicker inherits Rectangle {
+    property <bool> open: App.picker-open;
+    property <int> cols: 8;
+    property <length> cw: 72px;
+    property <length> ch: 34px;
+    Backdrop {
+        open: root.open;
+        TouchArea { clicked => { App.picker-close(); } }
+    }
+    Card {
+        visible: root.open || self.opacity > 0.01;
+        width: root.cols * root.cw + 40px;
+        height: lay.preferred-height;
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2 + (root.open ? 0px : 18px);
+        opacity: root.open ? 1 : 0;
+        animate y { duration: 240ms; easing: ease-out; }
+        animate opacity { duration: 180ms; easing: ease-out; }
+        drop-shadow-blur: 30px;
+        drop-shadow-color: #00000080;
+        lay := VerticalLayout {
+            padding: 20px;
+            spacing: 12px;
+            HorizontalLayout {
+                spacing: 10px;
+                Text {
+                    text: "Elegir tecla";
+                    font-size: 17px;
+                    font-weight: 700;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                ActionButton {
+                    icon: "\u{E765}";
+                    text: App.picker-capturing ? "Presiona una tecla..." : "Capturar del teclado";
+                    active: App.picker-capturing;
+                    clicked => { App.picker-capture(); }
+                }
+                ActionButton {
+                    text: "Cerrar";
+                    clicked => { App.picker-close(); }
+                }
+            }
+            if App.picker-allow-mouse : Rectangle {
+                height: root.ch;
+                PickChip {
+                    x: 0;
+                    width: root.cw * 2 - 6px;
+                    height: root.ch - 6px;
+                    text: "(ninguna)";
+                    special: true;
+                    clicked => { App.picker-none(); }
+                }
+                for mb[i] in App.mouse-names : PickChip {
+                    x: root.cw * 2 + i * (root.cw * 1.2);
+                    width: root.cw * 1.2 - 6px;
+                    height: root.ch - 6px;
+                    text: mb;
+                    special: true;
+                    clicked => { App.picker-mouse(i); }
+                }
+            }
+            Flickable {
+                height: 330px;
+                content-height: ceil(App.key-names.length / root.cols) * root.ch;
+                for k[i] in App.key-names : PickChip {
+                    x: mod(i, root.cols) * root.cw;
+                    y: floor(i / root.cols) * root.ch;
+                    width: root.cw - 6px;
+                    height: root.ch - 6px;
+                    text: k;
+                    clicked => { App.picker-key(i); }
+                }
+            }
+        }
+    }
+}
+
+export component Toast inherits Rectangle {
+    property <bool> show: App.toast-visible;
+    width: lay.preferred-width;
+    height: 40px;
+    border-radius: 20px;
+    background: App.toast-error ? #3a1d21 : Theme.raised;
+    border-width: 1px;
+    border-color: App.toast-error ? Theme.danger : Theme.border;
+    opacity: show ? 1 : 0;
+    animate opacity { duration: 220ms; easing: ease-out; }
+    drop-shadow-blur: 20px;
+    drop-shadow-color: #00000080;
+    lay := HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 18px;
+        spacing: 10px;
+        Icon {
+            text: App.toast-error ? "\u{E783}" : "\u{E73E}";
+            color: App.toast-error ? Theme.danger : Theme.success;
+        }
+        Text {
+            text: App.toast-text;
+            color: Theme.text;
+            font-size: 13px;
+            vertical-alignment: center;
+        }
+    }
+}

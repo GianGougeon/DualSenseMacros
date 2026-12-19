@@ -22,16 +22,6 @@ pub enum GameMode {
     Off,
 }
 
-impl GameMode {
-    pub fn label(self) -> &'static str {
-        match self {
-            GameMode::Always => "Siempre",
-            GameMode::Foreground => "Solo con el juego en primer plano",
-            GameMode::Off => "Apagado",
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct GameConfig {
@@ -66,17 +56,6 @@ impl Default for TriggerKind {
 }
 
 impl TriggerKind {
-    pub fn kind_label(&self) -> &'static str {
-        match self {
-            TriggerKind::Combo { .. } => "Combinacion",
-            TriggerKind::Hold { .. } => "Mantener",
-            TriggerKind::DoubleTap { .. } => "Doble toque",
-            TriggerKind::Release { .. } => "Al soltar",
-            TriggerKind::Stick { .. } => "Stick",
-            TriggerKind::Trigger { .. } => "Gatillo",
-        }
-    }
-
     /// Descripcion corta para la lista.
     pub fn describe(&self) -> String {
         match self {
@@ -110,17 +89,6 @@ pub enum RunMode {
     Toggle,
 }
 
-impl RunMode {
-    pub const ALL: [RunMode; 3] = [RunMode::Once, RunMode::RepeatWhileHeld, RunMode::Toggle];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            RunMode::Once => "Una vez",
-            RunMode::RepeatWhileHeld => "Repetir mientras se mantiene",
-            RunMode::Toggle => "Alternar (bucle encender/apagar)",
-        }
-    }
-}
 
 /// Accion de un paso.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -138,21 +106,6 @@ pub enum Action {
     Wait,
 }
 
-impl Action {
-    pub fn kind_label(&self) -> &'static str {
-        match self {
-            Action::KeyTap { .. } => "Tecla (pulsar)",
-            Action::KeyDown { .. } => "Tecla abajo",
-            Action::KeyUp { .. } => "Tecla arriba",
-            Action::MouseClick { .. } => "Clic raton",
-            Action::MouseDown { .. } => "Raton abajo",
-            Action::MouseUp { .. } => "Raton arriba",
-            Action::MouseMove { .. } => "Mover raton",
-            Action::Wheel { .. } => "Rueda",
-            Action::Wait => "Esperar",
-        }
-    }
-}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Step {

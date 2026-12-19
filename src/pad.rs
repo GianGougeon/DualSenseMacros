@@ -150,17 +150,6 @@ pub enum Dir8 {
 }
 
 impl Dir8 {
-    pub const ALL: [Dir8; 8] = [
-        Dir8::Up,
-        Dir8::UpRight,
-        Dir8::Right,
-        Dir8::DownRight,
-        Dir8::Down,
-        Dir8::DownLeft,
-        Dir8::Left,
-        Dir8::UpLeft,
-    ];
-
     pub fn label(self) -> &'static str {
         match self {
             Dir8::Up => "Arriba",
@@ -172,21 +161,6 @@ impl Dir8 {
             Dir8::Left => "Izquierda",
             Dir8::UpLeft => "Arriba-izquierda",
         }
-    }
-
-    /// Angulo en radianes (0 = derecha, sentido antihorario, arriba = +pi/2).
-    pub fn angle(self) -> f32 {
-        let idx = match self {
-            Dir8::Right => 0,
-            Dir8::UpRight => 1,
-            Dir8::Up => 2,
-            Dir8::UpLeft => 3,
-            Dir8::Left => 4,
-            Dir8::DownLeft => 5,
-            Dir8::Down => 6,
-            Dir8::DownRight => 7,
-        };
-        idx as f32 * std::f32::consts::FRAC_PI_4
     }
 }
 

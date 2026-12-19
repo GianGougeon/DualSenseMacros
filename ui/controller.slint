@@ -1,0 +1,305 @@
+// Dibujo vectorial del DualSense con botones clicables e iluminacion en vivo.
+// Indices de botones (igual que pad::Button): 0 Cruz, 1 Circulo, 2 Cuadrado,
+// 3 Triangulo, 4 L1, 5 R1, 6 L2, 7 R2, 8 L3, 9 R3, 10 Create, 11 Options,
+// 12 PS, 13 Touchpad, 14 Mute, 15 Arriba, 16 Abajo, 17 Izquierda, 18 Derecha.
+
+import { App, Theme } from "state.slint";
+
+component PadKey inherits Rectangle {
+    in property <length> u;
+    in property <float> kx;
+    in property <float> ky;
+    in property <float> kw;
+    in property <float> kh;
+    in property <float> kr;
+    in property <bool> down;
+    in property <bool> sel;
+    in property <bool> light;
+    in property <bool> interactive;
+    in property <string> label;
+    // 1 triangulo, 2 circulo, 3 cruz, 4 cuadrado, 5-8 flechas arriba/abajo/izq/der
+    in property <int> symbol;
+    callback clicked;
+
+    x: kx * u;
+    y: ky * u;
+    width: kw * u;
+    height: kh * u;
+    border-radius: kr * u;
+    background: down ? Theme.pressed
+        : sel ? Theme.accent
+        : (ta.has-hover && interactive) ? (light ? #dde1e7 : #5b5f68)
+        : (light ? #c6cad1 : #383a40);
+    animate background { duration: 160ms; easing: ease-out; }
+    border-width: sel ? 2px : 1px;
+    border-color: sel ? #8cbcff : #222428;
+    animate border-color { duration: 160ms; }
+    drop-shadow-blur: down ? 18px : sel ? 12px : 0px;
+    drop-shadow-color: down ? #ffbe0bb0 : #3d7effb0;
+    animate drop-shadow-blur { duration: 240ms; easing: ease-out; }
+
+    property <color> ink: (down || sel) ? white : #e9ebef;
+
+    if root.symbol == 1 : Path {
+        width: parent.width * 0.52;
+        height: parent.height * 0.52;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: "M 12 3 L 21.5 19.5 L 2.5 19.5 Z";
+        fill: transparent;
+        stroke: (root.down || root.sel) ? white : #3fd6a2;
+        stroke-width: max(1.5px, 3.2 * root.u);
+    }
+    if root.symbol == 2 : Rectangle {
+        width: parent.width * 0.48;
+        height: self.width;
+        border-radius: self.width / 2;
+        border-width: max(1.5px, 3.2 * root.u);
+        border-color: (root.down || root.sel) ? white : #ff6b6b;
+    }
+    if root.symbol == 3 : Path {
+        width: parent.width * 0.5;
+        height: parent.height * 0.5;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: "M 3 3 L 21 21 M 21 3 L 3 21";
+        stroke: (root.down || root.sel) ? white : #7cb2e8;
+        stroke-width: max(1.5px, 3.2 * root.u);
+    }
+    if root.symbol == 4 : Rectangle {
+        width: parent.width * 0.42;
+        height: self.width;
+        border-width: max(1.5px, 3.2 * root.u);
+        border-color: (root.down || root.sel) ? white : #e880c0;
+    }
+    if root.symbol >= 5 : Path {
+        width: parent.width * 0.5;
+        height: parent.height * 0.5;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: root.symbol == 5 ? "M 12 5 L 20 17 L 4 17 Z"
+            : root.symbol == 6 ? "M 12 19 L 20 7 L 4 7 Z"
+            : root.symbol == 7 ? "M 5 12 L 17 4 L 17 20 Z"
+            : "M 19 12 L 7 4 L 7 20 Z";
+        fill: root.ink;
+    }
+    if root.label != "" : Text {
+        text: root.label;
+        color: root.ink;
+        font-size: max(9px, 22 * root.u);
+        font-weight: 700;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ta := TouchArea {
+        enabled: root.interactive;
+        mouse-cursor: root.interactive ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+}
+
+component StickKey inherits Rectangle {
+    in property <length> u;
+    in property <float> cx;
+    in property <float> cy;
+    in property <float> sx;
+    in property <float> sy;
+    in property <bool> down;
+    in property <bool> sel;
+    in property <bool> interactive;
+    callback clicked;
+    property <float> r: 58;
+    x: (cx - r) * u;
+    y: (cy - r) * u;
+    width: 2 * r * u;
+    height: self.width;
+    border-radius: self.width / 2;
+    background: #4c5058;
+    border-width: sel ? 3px : 1px;
+    border-color: sel ? Theme.accent : #222428;
+    animate border-color { duration: 160ms; }
+    drop-shadow-blur: sel ? 12px : 0px;
+    drop-shadow-color: #3d7effb0;
+    animate drop-shadow-blur { duration: 240ms; }
+    cap := Rectangle {
+        width: parent.width * 0.72;
+        height: self.width;
+        x: (parent.width - self.width) / 2 + root.sx * 16 * root.u;
+        y: (parent.height - self.height) / 2 - root.sy * 16 * root.u;
+        animate x, y { duration: 60ms; }
+        border-radius: self.width / 2;
+        background: root.down ? Theme.pressed : root.sel ? Theme.accent : (ta.has-hover && root.interactive) ? #5b5f68 : #34363c;
+        animate background { duration: 160ms; easing: ease-out; }
+        border-width: 1px;
+        border-color: #1d1f22;
+        Rectangle {
+            width: parent.width * 0.68;
+            height: self.width;
+            border-radius: self.width / 2;
+            border-width: 1px;
+            border-color: #ffffff22;
+        }
+    }
+    ta := TouchArea {
+        enabled: root.interactive;
+        mouse-cursor: root.interactive ? pointer : default;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component Controller inherits Rectangle {
+    in property <bool> interactive: true;
+    in property <[bool]> sel: App.sel-buttons;
+    callback clicked(int);
+    property <length> u: self.width / 1000;
+    height: self.width * 0.64;
+
+    // Silueta del mando.
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 1000;
+        viewbox-height: 640;
+        commands: "M 230 62 L 770 62 C 860 62 905 110 915 200 C 930 300 960 420 975 500 C 990 580 930 628 868 616 C 828 608 806 580 786 540 C 762 492 736 456 690 452 L 310 452 C 264 456 238 492 214 540 C 194 580 172 608 132 616 C 70 628 10 580 25 500 C 40 420 70 300 85 200 C 95 110 140 62 230 62 Z";
+        fill: @linear-gradient(180deg, #c2c6cd 0%, #a9adb5 100%);
+        stroke: #8c9099;
+        stroke-width: 1px;
+    }
+    // Zona oscura central.
+    Rectangle {
+        x: 300 * root.u;
+        y: 288 * root.u;
+        width: 400 * root.u;
+        height: 152 * root.u;
+        border-radius: 70 * root.u;
+        background: @linear-gradient(180deg, #6f737b 0%, #5d6168 100%);
+    }
+    // Rejilla del parlante.
+    for i in 10 : Rectangle {
+        x: (474 + mod(i, 5) * 13) * root.u;
+        y: (296 + floor(i / 5) * 12) * root.u;
+        width: 7 * root.u;
+        height: self.width;
+        border-radius: self.width / 2;
+        background: #2a2c30;
+    }
+    // Barras de gatillo analogico.
+    Rectangle {
+        x: 175 * root.u;
+        y: 0;
+        height: 5 * root.u;
+        width: 130 * root.u * App.l2;
+        background: Theme.pressed;
+        border-radius: 2px;
+    }
+    Rectangle {
+        x: 695 * root.u;
+        y: 0;
+        height: 5 * root.u;
+        width: 130 * root.u * App.r2;
+        background: Theme.pressed;
+        border-radius: 2px;
+    }
+
+    PadKey { u: root.u; kx: 175; ky: 8; kw: 130; kh: 38; kr: 14; label: "L2"; down: App.pressed[6]; sel: root.sel[6]; interactive: root.interactive; clicked => { root.clicked(6); } }
+    PadKey { u: root.u; kx: 695; ky: 8; kw: 130; kh: 38; kr: 14; label: "R2"; down: App.pressed[7]; sel: root.sel[7]; interactive: root.interactive; clicked => { root.clicked(7); } }
+    PadKey { u: root.u; kx: 165; ky: 50; kw: 150; kh: 26; kr: 10; label: "L1"; down: App.pressed[4]; sel: root.sel[4]; interactive: root.interactive; clicked => { root.clicked(4); } }
+    PadKey { u: root.u; kx: 685; ky: 50; kw: 150; kh: 26; kr: 10; label: "R1"; down: App.pressed[5]; sel: root.sel[5]; interactive: root.interactive; clicked => { root.clicked(5); } }
+    PadKey { u: root.u; kx: 335; ky: 72; kw: 330; kh: 185; kr: 22; light: true; down: App.pressed[13]; sel: root.sel[13]; interactive: root.interactive; clicked => { root.clicked(13); } }
+    PadKey { u: root.u; kx: 296; ky: 92; kw: 22; kh: 46; kr: 10; down: App.pressed[10]; sel: root.sel[10]; interactive: root.interactive; clicked => { root.clicked(10); } }
+    PadKey { u: root.u; kx: 682; ky: 92; kw: 22; kh: 46; kr: 10; down: App.pressed[11]; sel: root.sel[11]; interactive: root.interactive; clicked => { root.clicked(11); } }
+    PadKey { u: root.u; kx: 206; ky: 142; kw: 48; kh: 48; kr: 8; symbol: 5; down: App.pressed[15]; sel: root.sel[15]; interactive: root.interactive; clicked => { root.clicked(15); } }
+    PadKey { u: root.u; kx: 206; ky: 234; kw: 48; kh: 48; kr: 8; symbol: 6; down: App.pressed[16]; sel: root.sel[16]; interactive: root.interactive; clicked => { root.clicked(16); } }
+    PadKey { u: root.u; kx: 158; ky: 188; kw: 48; kh: 48; kr: 8; symbol: 7; down: App.pressed[17]; sel: root.sel[17]; interactive: root.interactive; clicked => { root.clicked(17); } }
+    PadKey { u: root.u; kx: 254; ky: 188; kw: 48; kh: 48; kr: 8; symbol: 8; down: App.pressed[18]; sel: root.sel[18]; interactive: root.interactive; clicked => { root.clicked(18); } }
+    PadKey { u: root.u; kx: 742; ky: 124; kw: 56; kh: 56; kr: 28; symbol: 1; down: App.pressed[3]; sel: root.sel[3]; interactive: root.interactive; clicked => { root.clicked(3); } }
+    PadKey { u: root.u; kx: 800; ky: 184; kw: 56; kh: 56; kr: 28; symbol: 2; down: App.pressed[1]; sel: root.sel[1]; interactive: root.interactive; clicked => { root.clicked(1); } }
+    PadKey { u: root.u; kx: 742; ky: 244; kw: 56; kh: 56; kr: 28; symbol: 3; down: App.pressed[0]; sel: root.sel[0]; interactive: root.interactive; clicked => { root.clicked(0); } }
+    PadKey { u: root.u; kx: 684; ky: 184; kw: 56; kh: 56; kr: 28; symbol: 4; down: App.pressed[2]; sel: root.sel[2]; interactive: root.interactive; clicked => { root.clicked(2); } }
+    StickKey { u: root.u; cx: 380; cy: 372; sx: App.lx; sy: App.ly; down: App.pressed[8]; sel: root.sel[8]; interactive: root.interactive; clicked => { root.clicked(8); } }
+    StickKey { u: root.u; cx: 620; cy: 372; sx: App.rx; sy: App.ry; down: App.pressed[9]; sel: root.sel[9]; interactive: root.interactive; clicked => { root.clicked(9); } }
+    PadKey { u: root.u; kx: 478; ky: 338; kw: 44; kh: 44; kr: 22; label: "PS"; down: App.pressed[12]; sel: root.sel[12]; interactive: root.interactive; clicked => { root.clicked(12); } }
+    PadKey { u: root.u; kx: 476; ky: 398; kw: 48; kh: 16; kr: 8; down: App.pressed[14]; sel: root.sel[14]; interactive: root.interactive; clicked => { root.clicked(14); } }
+}
+
+// Selector de direccion del stick (indice de angulo: 0 derecha, 2 arriba, 4 izquierda, 6 abajo).
+export component DirPicker inherits Rectangle {
+    in property <int> current;
+    in property <float> min-mag;
+    in property <float> sx;
+    in property <float> sy;
+    in property <bool> matching;
+    callback picked(int);
+    width: 168px;
+    height: 168px;
+    property <length> rad: 62px;
+    Rectangle {
+        width: 2 * root.rad + 20px;
+        height: self.width;
+        border-radius: self.width / 2;
+        background: Theme.bg;
+        border-width: 1px;
+        border-color: Theme.border;
+    }
+    Rectangle {
+        width: 2 * root.rad * root.min-mag;
+        height: self.width;
+        border-radius: self.width / 2;
+        border-width: 1px;
+        border-color: Theme.text-faint;
+        animate width { duration: 180ms; }
+    }
+    for d in 8 : Rectangle {
+        x: root.width / 2 + cos(d * 45deg) * root.rad - 12px;
+        y: root.height / 2 - sin(d * 45deg) * root.rad - 12px;
+        width: 24px;
+        height: 24px;
+        border-radius: 12px;
+        background: d == root.current ? Theme.accent : dta.has-hover ? Theme.raised.brighter(0.3) : Theme.raised;
+        animate background { duration: 150ms; }
+        drop-shadow-blur: d == root.current ? 10px : 0px;
+        drop-shadow-color: #3d7effb0;
+        dta := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.picked(d); }
+        }
+    }
+    // Posicion actual del stick.
+    Rectangle {
+        x: root.width / 2 + root.sx * root.rad - 6px;
+        y: root.height / 2 - root.sy * root.rad - 6px;
+        width: 12px;
+        height: 12px;
+        border-radius: 6px;
+        background: root.matching ? Theme.pressed : white;
+        animate x, y { duration: 60ms; }
+        animate background { duration: 150ms; }
+    }
+}
+
+// Barra de gatillo con el umbral marcado.
+export component TriggerBar inherits Rectangle {
+    in property <float> value;
+    in property <int> threshold;
+    height: 14px;
+    border-radius: 7px;
+    background: Theme.bg;
+    border-width: 1px;
+    border-color: Theme.border;
+    Rectangle {
+        x: 0;
+        width: parent.width * root.value;
+        height: parent.height;
+        border-radius: 7px;
+        background: root.value * 255 >= root.threshold ? Theme.pressed : Theme.text-faint;
+        animate width { duration: 60ms; }
+        animate background { duration: 150ms; }
+    }
+    Rectangle {
+        x: parent.width * root.threshold / 255 - 1px;
+        width: 2px;
+        height: parent.height + 6px;
+        background: Theme.accent;
+        animate x { duration: 150ms; }
+    }
+}

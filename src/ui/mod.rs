@@ -1,20 +1,23 @@
-//! Interfaz: barra superior, lista de juegos/scripts y editor.
+//! Interfaz con Slint: conecta la ventana (`ui/*.slint`) con el motor, la
+//! grabadora y la biblioteca de scripts.
 
-mod editor;
-mod grabacion;
-mod lista;
-pub mod mando;
-
-use eframe::egui;
 use crate::engine::{self, EngineMsg, EngineStatus, RunFlags};
 use crate::hid::Connection;
-use crate::pad::PadState;
-use crate::recorder::PadRecorder;
-use crate::script::{Library, Step};
+use crate::keys::Key;
+use crate::output::MouseButton;
+use crate::pad::{Button, Dir8, PadState, Stick, Trigger};
+use crate::recorder::{self, HookMode, PadEvent, PadInput, PadRecorder, Target};
+use crate::script::{Action, GameMode, Library, RunMode, Script, Step, TriggerKind};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
+use std::cell::RefCell;
+use std::collections::HashSet;
+use std::rc::Rc;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+slint::include_modules!();
 
 /// Estado que actualizan los hilos de fondo.
 pub struct Shared {
@@ -33,255 +36,1271 @@ impl Default for Shared {
     }
 }
 
-/// Que se esta por borrar (pide confirmacion).
+const DIRS: [Dir8; 8] = [
+    Dir8::Right,
+    Dir8::UpRight,
+    Dir8::Up,
+    Dir8::UpLeft,
+    Dir8::Left,
+    Dir8::DownLeft,
+    Dir8::Down,
+    Dir8::DownRight,
+];
+
 #[derive(Clone, Copy)]
-enum PendingDelete {
+enum Delete {
     Game(usize),
     Script(usize, usize),
 }
 
-pub struct App {
+struct Mapping {
+    gi: usize,
+    si: usize,
+    events: Vec<PadEvent>,
+    inputs: Vec<PadInput>,
+    targets: Vec<Target>,
+}
+
+enum Dialog {
+    None,
+    Confirm(Delete),
+    Countdown(Instant, Vec<Step>),
+    Testing(RunFlags),
+    RecKb(usize, usize),
+    RecPad(usize, usize),
+    Mapping(Mapping),
+    Result(usize, usize, Vec<Step>),
+    NewGame,
+    RenameGame(usize),
+}
+
+impl Dialog {
+    fn code(&self) -> i32 {
+        match self {
+            Dialog::None => 0,
+            Dialog::Confirm(_) => 1,
+            Dialog::Countdown(..) => 3,
+            Dialog::Testing(_) => 4,
+            Dialog::RecKb(..) => 5,
+            Dialog::RecPad(..) => 6,
+            Dialog::Mapping(_) => 7,
+            Dialog::Result(..) => 8,
+            Dialog::NewGame => 9,
+            Dialog::RenameGame(_) => 10,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum PickFor {
+    Step(usize, usize, usize),
+    Map(usize),
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Capture {
+    Step(usize, usize, usize),
+    Picker,
+}
+
+struct Ctl {
     lib: Library,
     tx: Sender<EngineMsg>,
     shared: Arc<Mutex<Shared>>,
     status: Arc<Mutex<EngineStatus>>,
     pad_rec: Arc<Mutex<Option<PadRecorder>>>,
 
-    sel: Option<(usize, usize)>,
     sel_game: Option<usize>,
-    new_game_name: Option<String>,
-    rename_game: Option<(usize, String)>,
-    pending_delete: Option<PendingDelete>,
-    detect_exe: Option<(usize, Instant)>,
-    error: Option<String>,
+    sel_script: Option<usize>,
+    expanded: HashSet<String>,
+    dialog: Dialog,
+    picker: Option<PickFor>,
+    capture: Option<Capture>,
+    detect: Option<(usize, Instant)>,
+    opt_mouse: bool,
+    opt_moves: bool,
+    toast: Option<(String, bool, Instant)>,
+    running: HashSet<String>,
+    fg_exe: String,
+    /// Texto inicial para el campo del dialogo (se aplica una vez).
+    dialog_input: Option<String>,
 
-    rec: grabacion::RecState,
-    test: Option<TestRun>,
+    tree: Rc<VecModel<TreeRow>>,
+    steps: Rc<VecModel<StepRow>>,
+    pressed: Rc<VecModel<bool>>,
+    selected_buttons: Rc<VecModel<bool>>,
+    mapping: Rc<VecModel<MapRow>>,
 }
 
-enum TestRun {
-    Countdown(Instant, Vec<Step>),
-    Running(RunFlags),
+fn ss(s: impl AsRef<str>) -> SharedString {
+    SharedString::from(s.as_ref())
 }
 
-impl App {
-    pub fn new(
-        lib: Library,
-        tx: Sender<EngineMsg>,
-        shared: Arc<Mutex<Shared>>,
-        status: Arc<Mutex<EngineStatus>>,
-        pad_rec: Arc<Mutex<Option<PadRecorder>>>,
-    ) -> Self {
-        engine::send_scripts(&tx, &lib);
-        let sel_game = if lib.games.is_empty() { None } else { Some(0) };
-        App {
-            lib,
-            tx,
-            shared,
-            status,
-            pad_rec,
-            sel: None,
-            sel_game,
-            new_game_name: None,
-            rename_game: None,
-            pending_delete: None,
-            detect_exe: None,
-            error: None,
-            rec: grabacion::RecState::default(),
-            test: None,
+/// Actualiza un modelo fila por fila (o completo si cambio el largo).
+fn sync_vec<T: Clone + PartialEq + 'static>(model: &VecModel<T>, items: Vec<T>) {
+    if model.row_count() != items.len() {
+        model.set_vec(items);
+        return;
+    }
+    for (i, it) in items.into_iter().enumerate() {
+        if model.row_data(i).as_ref() != Some(&it) {
+            model.set_row_data(i, it);
         }
     }
+}
 
+fn trig_index(t: &TriggerKind) -> i32 {
+    match t {
+        TriggerKind::Combo { .. } => 0,
+        TriggerKind::Hold { .. } => 1,
+        TriggerKind::DoubleTap { .. } => 2,
+        TriggerKind::Release { .. } => 3,
+        TriggerKind::Stick { .. } => 4,
+        TriggerKind::Trigger { .. } => 5,
+    }
+}
+
+fn primary_button(t: &TriggerKind) -> Button {
+    match t {
+        TriggerKind::Combo { buttons } => buttons.last().copied().unwrap_or(Button::Cross),
+        TriggerKind::Hold { button, .. } | TriggerKind::DoubleTap { button, .. } | TriggerKind::Release { button } => *button,
+        _ => Button::Cross,
+    }
+}
+
+fn make_trigger(kind: i32, b: Button) -> TriggerKind {
+    match kind {
+        0 => TriggerKind::Combo { buttons: vec![b] },
+        1 => TriggerKind::Hold { button: b, ms: 500 },
+        2 => TriggerKind::DoubleTap { button: b, max_gap_ms: 300 },
+        3 => TriggerKind::Release { button: b },
+        4 => TriggerKind::Stick { stick: Stick::Left, dir: Dir8::Up, min_mag: 0.7 },
+        _ => TriggerKind::Trigger { trigger: Trigger::R2, threshold: 200 },
+    }
+}
+
+fn selected_buttons(t: &TriggerKind) -> Vec<Button> {
+    match t {
+        TriggerKind::Combo { buttons } => buttons.clone(),
+        TriggerKind::Hold { button, .. } | TriggerKind::DoubleTap { button, .. } | TriggerKind::Release { button } => vec![*button],
+        TriggerKind::Stick { stick: Stick::Left, .. } => vec![Button::L3],
+        TriggerKind::Stick { stick: Stick::Right, .. } => vec![Button::R3],
+        TriggerKind::Trigger { trigger: Trigger::L2, .. } => vec![Button::L2],
+        TriggerKind::Trigger { trigger: Trigger::R2, .. } => vec![Button::R2],
+    }
+}
+
+fn action_kind(a: &Action) -> i32 {
+    match a {
+        Action::KeyTap { .. } => 0,
+        Action::KeyDown { .. } => 1,
+        Action::KeyUp { .. } => 2,
+        Action::MouseClick { .. } => 3,
+        Action::MouseDown { .. } => 4,
+        Action::MouseUp { .. } => 5,
+        Action::MouseMove { .. } => 6,
+        Action::Wheel { .. } => 7,
+        Action::Wait => 8,
+    }
+}
+
+fn action_key(a: &Action) -> Key {
+    match a {
+        Action::KeyTap { key, .. } | Action::KeyDown { key } | Action::KeyUp { key } => *key,
+        _ => Key(0x41),
+    }
+}
+
+fn action_button(a: &Action) -> MouseButton {
+    match a {
+        Action::MouseClick { button, .. } | Action::MouseDown { button } | Action::MouseUp { button } => *button,
+        _ => MouseButton::Left,
+    }
+}
+
+fn make_action(kind: i32, old: &Action) -> Action {
+    let key = action_key(old);
+    let button = action_button(old);
+    match kind {
+        0 => Action::KeyTap { key, hold_ms: 30 },
+        1 => Action::KeyDown { key },
+        2 => Action::KeyUp { key },
+        3 => Action::MouseClick { button, hold_ms: 30 },
+        4 => Action::MouseDown { button },
+        5 => Action::MouseUp { button },
+        6 => Action::MouseMove { dx: 0, dy: 0 },
+        7 => Action::Wheel { delta: 120 },
+        _ => Action::Wait,
+    }
+}
+
+fn step_row(step: &Step, capturing: bool) -> StepRow {
+    let a = &step.action;
+    let (hold, dx, dy, delta) = match a {
+        Action::KeyTap { hold_ms, .. } | Action::MouseClick { hold_ms, .. } => (*hold_ms as i32, 0, 0, 0),
+        Action::MouseMove { dx, dy } => (0, *dx, *dy, 0),
+        Action::Wheel { delta } => (0, 0, 0, *delta),
+        _ => (0, 0, 0, 0),
+    };
+    StepRow {
+        kind: action_kind(a),
+        delay: step.delay_ms as i32,
+        key: ss(action_key(a).name()),
+        mouse: MouseButton::ALL.iter().position(|b| *b == action_button(a)).unwrap_or(0) as i32,
+        hold,
+        dx,
+        dy,
+        delta,
+        capturing,
+    }
+}
+
+fn total_ms(steps: &[Step]) -> u64 {
+    steps
+        .iter()
+        .map(|s| {
+            s.delay_ms as u64
+                + match s.action {
+                    Action::KeyTap { hold_ms, .. } | Action::MouseClick { hold_ms, .. } => hold_ms as u64,
+                    _ => 0,
+                }
+        })
+        .sum()
+}
+
+fn target_label(t: Target) -> String {
+    match t {
+        Target::None => "(ninguna)".into(),
+        Target::Key(k) => format!("Tecla {}", k.name()),
+        Target::Mouse(b) => b.label().into(),
+    }
+}
+
+impl Ctl {
     fn pad(&self) -> PadState {
         self.shared.lock().map(|s| s.pad).unwrap_or_default()
     }
 
-    /// Avisa al motor que cambiaron los scripts.
     fn sync_engine(&self) {
         engine::send_scripts(&self.tx, &self.lib);
+    }
+
+    fn toast(&mut self, text: impl Into<String>, error: bool) {
+        self.toast = Some((text.into(), error, Instant::now()));
     }
 
     fn report<T>(&mut self, r: std::io::Result<T>) -> Option<T> {
         match r {
             Ok(v) => Some(v),
             Err(e) => {
-                self.error = Some(e.to_string());
+                self.toast(format!("Error: {e}"), true);
                 None
             }
         }
     }
 
-    fn save_script(&mut self, gi: usize, si: usize) {
-        let r = self.lib.save_script(gi, si);
-        self.report(r);
-        self.sync_engine();
+    fn game_active(&self, gi: usize) -> bool {
+        let c = &self.lib.games[gi].config;
+        match c.mode {
+            GameMode::Always => true,
+            GameMode::Off => false,
+            GameMode::Foreground => !c.exe.trim().is_empty() && c.exe.trim().eq_ignore_ascii_case(&self.fg_exe),
+        }
     }
 
-    fn top_bar(&mut self, ui: &mut egui::Ui) {
-        let (conn, battery, fg) = {
-            let s = self.shared.lock().unwrap();
-            (s.conn, s.pad.battery, s.fg_exe.clone())
-        };
-        ui.horizontal(|ui| {
-            let (color, text) = match conn {
-                Connection::Disconnected => (egui::Color32::from_rgb(220, 80, 80), "DualSense: desconectado".to_string()),
-                c => {
-                    let bat = battery.map(|b| format!("  bateria {b}%")).unwrap_or_default();
-                    (egui::Color32::from_rgb(80, 200, 120), format!("DualSense: {}{}", c.label(), bat))
-                }
-            };
-            ui.colored_label(color, "●");
-            ui.label(text);
-            ui.separator();
-            ui.label(format!("Primer plano: {}", if fg.is_empty() { "-" } else { &fg }));
-            ui.separator();
-            let mut on = self.lib.config.macros_enabled;
-            let label = if on { "Macros ACTIVAS" } else { "Macros pausadas" };
-            if ui.toggle_value(&mut on, label).changed() {
-                self.lib.config.macros_enabled = on;
-                let r = self.lib.save_config();
-                self.report(r);
-                let _ = self.tx.send(EngineMsg::Enabled(on));
-            }
-            if ui.button("Detener todo").clicked() {
-                let _ = self.tx.send(EngineMsg::StopAll);
-            }
-            if ui.button("Abrir carpeta").on_hover_text(self.lib.root.display().to_string()).clicked() {
-                let _ = std::process::Command::new("explorer").arg(&self.lib.root).spawn();
-            }
-            if ui.button("Recargar").on_hover_text("Volver a leer los archivos del disco").clicked() {
-                let r = self.lib.reload();
-                self.report(r);
-                self.sel = None;
-                self.sync_engine();
+    fn cur(&self) -> Option<(usize, usize)> {
+        let gi = self.sel_game?;
+        let si = self.sel_script?;
+        (gi < self.lib.games.len() && si < self.lib.games[gi].scripts.len()).then_some((gi, si))
+    }
+
+    /// Modifica el script actual y lo guarda si cambio.
+    fn edit(&mut self, f: impl FnOnce(&mut Script)) {
+        let Some((gi, si)) = self.cur() else { return };
+        let before = self.lib.games[gi].scripts[si].clone();
+        f(&mut self.lib.games[gi].scripts[si]);
+        if self.lib.games[gi].scripts[si] != before {
+            let r = self.lib.save_script(gi, si);
+            self.report(r);
+            self.sync_engine();
+        }
+    }
+
+    fn edit_step(&mut self, i: usize, f: impl FnOnce(&mut Step)) {
+        self.edit(|s| {
+            if let Some(st) = s.steps.get_mut(i) {
+                f(st);
             }
         });
     }
 
-    fn dialogs(&mut self, ctx: &egui::Context) {
-        if let Some(msg) = self.error.clone() {
-            egui::Modal::new(egui::Id::unique("error")).show(ctx, |ui| {
-                ui.heading("Error");
-                ui.label(msg);
-                if ui.button("Cerrar").clicked() {
-                    self.error = None;
-                }
-            });
+    fn select_game(&mut self, gi: usize) {
+        if gi >= self.lib.games.len() {
+            return;
         }
-
-        if let Some(del) = self.pending_delete {
-            let what = match del {
-                PendingDelete::Game(gi) => format!(
-                    "el juego \"{}\" y sus {} scripts (se borra la carpeta)",
-                    self.lib.games[gi].name,
-                    self.lib.games[gi].scripts.len()
-                ),
-                PendingDelete::Script(gi, si) => format!("el script \"{}\"", self.lib.games[gi].scripts[si].name),
-            };
-            egui::Modal::new(egui::Id::unique("borrar")).show(ctx, |ui| {
-                ui.heading("Confirmar");
-                ui.label(format!("Se va a borrar {what}. No se puede deshacer."));
-                ui.horizontal(|ui| {
-                    if ui.button("Borrar").clicked() {
-                        let r = match del {
-                            PendingDelete::Game(gi) => {
-                                self.sel = None;
-                                self.sel_game = None;
-                                self.lib.delete_game(gi)
-                            }
-                            PendingDelete::Script(gi, si) => {
-                                self.sel = None;
-                                self.lib.delete_script(gi, si)
-                            }
-                        };
-                        self.report(r);
-                        self.sync_engine();
-                        self.pending_delete = None;
-                    }
-                    if ui.button("Cancelar").clicked() {
-                        self.pending_delete = None;
-                    }
-                });
-            });
+        if self.sel_game != Some(gi) {
+            self.sel_script = None;
         }
+        self.sel_game = Some(gi);
+        self.expanded.insert(self.lib.games[gi].name.clone());
+    }
 
-        // Prueba del script con cuenta regresiva.
-        let mut clear = false;
-        match &mut self.test {
-            Some(TestRun::Countdown(start, steps)) => {
-                let left = 3.0 - start.elapsed().as_secs_f32();
-                if left <= 0.0 {
-                    let flags = engine::spawn_run(std::mem::take(steps), false);
-                    self.test = Some(TestRun::Running(flags));
-                } else {
-                    egui::Modal::new(egui::Id::unique("prueba")).show(ctx, |ui| {
-                        ui.heading("Probar script");
-                        ui.label(format!("Cambia a la ventana donde quieras probar. Empieza en {:.1} s", left));
-                        if ui.button("Cancelar").clicked() {
-                            clear = true;
-                        }
-                    });
+    fn close_dialog(&mut self) {
+        if let Dialog::RecPad(..) = self.dialog {
+            let _ = self.tx.send(EngineMsg::Paused(false));
+            self.pad_rec.lock().unwrap().take();
+        }
+        if let Dialog::RecKb(..) = self.dialog {
+            recorder::hook_stop();
+        }
+        if let Dialog::Testing(flags) = &self.dialog {
+            flags.cancel.store(true, Ordering::Relaxed);
+        }
+        self.dialog = Dialog::None;
+    }
+
+    fn start_capture(&mut self, c: Capture) {
+        recorder::hook_start(HookMode::Capture, self.lib.config.stop_record_key);
+        self.capture = Some(c);
+    }
+
+    fn stop_capture(&mut self) {
+        if self.capture.take().is_some() {
+            recorder::hook_stop();
+        }
+    }
+
+    fn apply_picked(&mut self, target: Target) {
+        match self.picker {
+            Some(PickFor::Step(gi, si, i)) => {
+                if let Target::Key(k) = target {
+                    if self.cur() == Some((gi, si)) {
+                        self.edit_step(i, |st| match &mut st.action {
+                            Action::KeyTap { key, .. } | Action::KeyDown { key } | Action::KeyUp { key } => *key = k,
+                            _ => {}
+                        });
+                    }
                 }
             }
-            Some(TestRun::Running(flags)) => {
-                if flags.done.load(Ordering::Relaxed) {
-                    clear = true;
-                } else {
-                    egui::Window::new("Probando...")
-                        .collapsible(false)
-                        .resizable(false)
-                        .show(ctx, |ui| {
-                            if ui.button("Detener").clicked() {
-                                flags.cancel.store(true, Ordering::Relaxed);
-                            }
-                        });
+            Some(PickFor::Map(i)) => {
+                if let Dialog::Mapping(m) = &mut self.dialog {
+                    if let Some(t) = m.targets.get_mut(i) {
+                        *t = target;
+                    }
                 }
             }
             None => {}
         }
-        if clear {
-            self.test = None;
-        }
-
-        grabacion::show(self, ctx);
+        self.stop_capture();
+        self.picker = None;
     }
 
-    fn check_detect_exe(&mut self) {
-        if let Some((gi, start)) = self.detect_exe {
-            if start.elapsed() >= Duration::from_secs(5) {
-                let exe = self.shared.lock().unwrap().fg_exe.clone();
-                if gi < self.lib.games.len() && !exe.is_empty() {
-                    self.lib.games[gi].config.exe = exe;
-                    let r = self.lib.save_game_config(gi);
-                    self.report(r);
-                    self.sync_engine();
-                }
-                self.detect_exe = None;
+    fn finish_kb_recording(&mut self) {
+        if let Dialog::RecKb(gi, si) = self.dialog {
+            self.dialog = Dialog::None;
+            let steps = recorder::hook_stop().map(|r| recorder::timed_to_steps(&r.events)).unwrap_or_default();
+            if steps.is_empty() {
+                self.toast("No se grabo ninguna tecla", false);
+            } else {
+                self.dialog = Dialog::Result(gi, si, steps);
             }
         }
     }
+
+    // -----------------------------------------------------------------------
+    // Envio del estado a la ventana
+    // -----------------------------------------------------------------------
+
+    fn refresh(&mut self, ui: &AppWindow) {
+        let g = ui.global::<App>();
+
+        // Lista de juegos y scripts.
+        let mut rows = Vec::new();
+        for (gi, game) in self.lib.games.iter().enumerate() {
+            let expanded = self.expanded.contains(&game.name);
+            let n = game.scripts.len();
+            rows.push(TreeRow {
+                is_game: true,
+                game: gi as i32,
+                script: -1,
+                name: ss(&game.name),
+                detail: ss(format!("{n}")),
+                enabled: true,
+                running: false,
+                active_now: self.game_active(gi),
+                expanded,
+                selected: self.sel_game == Some(gi) && self.sel_script.is_none(),
+            });
+            if expanded {
+                for (si, s) in game.scripts.iter().enumerate() {
+                    rows.push(TreeRow {
+                        is_game: false,
+                        game: gi as i32,
+                        script: si as i32,
+                        name: ss(&s.name),
+                        detail: ss(s.trigger.describe()),
+                        enabled: s.enabled,
+                        running: self.running.contains(&format!("{}/{}", game.name, s.file)),
+                        active_now: false,
+                        expanded: false,
+                        selected: self.sel_game == Some(gi) && self.sel_script == Some(si),
+                    });
+                }
+            }
+        }
+        sync_vec(&self.tree, rows);
+
+        g.set_macros_enabled(self.lib.config.macros_enabled);
+        g.set_stop_key_name(ss(self.lib.config.stop_record_key.name()));
+        g.set_opt_mouse(self.opt_mouse);
+        g.set_opt_moves(self.opt_moves);
+
+        // Juego seleccionado.
+        let game = self.sel_game.filter(|gi| *gi < self.lib.games.len());
+        g.set_has_game(game.is_some());
+        if let Some(gi) = game {
+            let gm = &self.lib.games[gi];
+            g.set_game_name(ss(&gm.name));
+            g.set_game_mode(match gm.config.mode {
+                GameMode::Always => 0,
+                GameMode::Foreground => 1,
+                GameMode::Off => 2,
+            });
+            if g.get_game_exe().as_str() != gm.config.exe {
+                g.set_game_exe(ss(&gm.config.exe));
+            }
+            g.set_game_active_now(self.game_active(gi));
+            g.set_detect_text(match self.detect {
+                Some((dg, t)) if dg == gi => ss(format!("Cambia al juego... {:.0}", (5.0 - t.elapsed().as_secs_f32()).max(0.0).ceil())),
+                _ => ss(""),
+            });
+        }
+
+        // Script seleccionado.
+        let cur = self.cur();
+        g.set_has_script(cur.is_some());
+        let mut sel = vec![false; Button::ALL.len()];
+        if let Some((gi, si)) = cur {
+            let key = format!("{}/{}", self.lib.games[gi].name, self.lib.games[gi].scripts[si].file);
+            let s = &self.lib.games[gi].scripts[si];
+            if g.get_s_name().as_str() != s.name {
+                g.set_s_name(ss(&s.name));
+            }
+            g.set_s_enabled(s.enabled);
+            g.set_trig_kind(trig_index(&s.trigger));
+            g.set_trig_desc(ss(s.trigger.describe()));
+            for b in selected_buttons(&s.trigger) {
+                sel[b as usize] = true;
+            }
+            match &s.trigger {
+                TriggerKind::Hold { ms, .. } => g.set_hold_ms(*ms as i32),
+                TriggerKind::DoubleTap { max_gap_ms, .. } => g.set_gap_ms(*max_gap_ms as i32),
+                TriggerKind::Stick { stick, dir, min_mag } => {
+                    g.set_stick_right(*stick == Stick::Right);
+                    g.set_stick_dir(DIRS.iter().position(|d| d == dir).unwrap_or(0) as i32);
+                    if (g.get_stick_mag() - *min_mag).abs() > 0.001 {
+                        g.set_stick_mag(*min_mag);
+                    }
+                }
+                TriggerKind::Trigger { trigger, threshold } => {
+                    g.set_trig_r2(*trigger == Trigger::R2);
+                    if g.get_threshold().round() as u8 != *threshold {
+                        g.set_threshold(*threshold as f32);
+                    }
+                }
+                _ => {}
+            }
+            g.set_run_mode(match s.run_mode {
+                RunMode::Once => 0,
+                RunMode::RepeatWhileHeld => 1,
+                RunMode::Toggle => 2,
+            });
+            g.set_cancel_release(s.cancel_on_release);
+            let capturing = match self.capture {
+                Some(Capture::Step(cg, cs, i)) if cg == gi && cs == si => Some(i),
+                _ => None,
+            };
+            let rows: Vec<StepRow> = s
+                .steps
+                .iter()
+                .enumerate()
+                .map(|(i, st)| step_row(st, capturing == Some(i)))
+                .collect();
+            sync_vec(&self.steps, rows);
+            g.set_total_text(ss(format!("{} pasos - {} ms en total", s.steps.len(), total_ms(&s.steps))));
+            g.set_running_now(self.running.contains(&key));
+        } else {
+            sync_vec(&self.steps, Vec::new());
+        }
+        sync_vec(&self.selected_buttons, sel);
+
+        self.refresh_dialog(ui);
+        self.refresh_toast(ui);
+    }
+
+    fn refresh_dialog(&mut self, ui: &AppWindow) {
+        let g = ui.global::<App>();
+        let stop = self.lib.config.stop_record_key.name();
+        let (title, text) = match &self.dialog {
+            Dialog::None => (String::new(), String::new()),
+            Dialog::Confirm(Delete::Game(gi)) => (
+                "Borrar juego".into(),
+                format!(
+                    "Se borra la carpeta \"{}\" con sus {} scripts. No se puede deshacer.",
+                    self.lib.games.get(*gi).map_or("", |g| g.name.as_str()),
+                    self.lib.games.get(*gi).map_or(0, |g| g.scripts.len())
+                ),
+            ),
+            Dialog::Confirm(Delete::Script(gi, si)) => (
+                "Borrar script".into(),
+                format!(
+                    "Se borra \"{}\". No se puede deshacer.",
+                    self.lib.games.get(*gi).and_then(|g| g.scripts.get(*si)).map_or("", |s| s.name.as_str())
+                ),
+            ),
+            Dialog::Countdown(t, _) => (
+                "Probar script".into(),
+                format!(
+                    "Cambia a la ventana donde quieras probar. Empieza en {:.1} s.",
+                    (3.0 - t.elapsed().as_secs_f32()).max(0.0)
+                ),
+            ),
+            Dialog::Testing(_) => ("Probando...".into(), "La secuencia se esta ejecutando.".into()),
+            Dialog::RecKb(..) => (
+                "Grabando teclado".into(),
+                format!(
+                    "Cambia a la ventana que quieras y toca las teclas. Presiona {stop} para terminar.\nEventos grabados: {}",
+                    recorder::hook_event_count()
+                ),
+            ),
+            Dialog::RecPad(..) => (
+                "Grabando el mando".into(),
+                format!(
+                    "Presiona la secuencia en el DualSense con los tiempos que quieras (tambien se graban las direcciones de los sticks).\nEventos grabados: {}",
+                    self.pad_rec.lock().unwrap().as_ref().map_or(0, |r| r.events.len())
+                ),
+            ),
+            Dialog::Mapping(_) => (
+                "Asignar teclas".into(),
+                "Toca cada entrada grabada para elegir que tecla o boton del raton manda.".into(),
+            ),
+            Dialog::Result(_, _, steps) => (
+                "Grabacion lista".into(),
+                format!("Se grabaron {} pasos ({} ms).", steps.len(), total_ms(steps)),
+            ),
+            Dialog::NewGame => ("Nuevo juego".into(), "Se crea una carpeta para sus scripts.".into()),
+            Dialog::RenameGame(_) => ("Renombrar juego".into(), String::new()),
+        };
+        if let Some(text) = self.dialog_input.take() {
+            g.set_dialog_input(ss(text));
+        }
+        let code = self.dialog.code();
+        g.set_dialog_open(code != 0);
+        if code != 0 {
+            g.set_dialog(code);
+            g.set_dialog_title(ss(title));
+            g.set_dialog_text(ss(text));
+        }
+        if let Dialog::Mapping(m) = &self.dialog {
+            let rows = m
+                .inputs
+                .iter()
+                .zip(&m.targets)
+                .map(|(i, t)| MapRow {
+                    input: ss(i.label()),
+                    target: ss(target_label(*t)),
+                })
+                .collect();
+            sync_vec(&self.mapping, rows);
+        }
+        g.set_picker_open(self.picker.is_some());
+        g.set_picker_allow_mouse(matches!(self.picker, Some(PickFor::Map(_))));
+        g.set_picker_capturing(self.capture == Some(Capture::Picker));
+    }
+
+    fn refresh_toast(&mut self, ui: &AppWindow) {
+        let g = ui.global::<App>();
+        match &self.toast {
+            Some((text, error, t)) if t.elapsed() < Duration::from_millis(2600) => {
+                g.set_toast_text(ss(text));
+                g.set_toast_error(*error);
+                g.set_toast_visible(true);
+            }
+            _ => g.set_toast_visible(false),
+        }
+    }
+
+    /// Lo que se revisa periodicamente. Devuelve `true` si hay que refrescar todo.
+    fn tick(&mut self, ui: &AppWindow) -> bool {
+        let g = ui.global::<App>();
+        let mut dirty = false;
+
+        let (conn, pad, fg) = {
+            let s = self.shared.lock().unwrap();
+            (s.conn, s.pad, s.fg_exe.clone())
+        };
+        g.set_conn_ok(conn != Connection::Disconnected);
+        g.set_conn_text(ss(match conn {
+            Connection::Disconnected => "DualSense desconectado".to_string(),
+            c => format!("DualSense - {}", c.label()),
+        }));
+        g.set_battery(ss(pad.battery.map(|b| format!("{b}%")).unwrap_or_default()));
+        g.set_fg_exe(ss(&fg));
+        if fg != self.fg_exe {
+            self.fg_exe = fg;
+            dirty = true;
+        }
+        let pressed: Vec<bool> = Button::ALL.iter().map(|b| pad.buttons.has(*b)).collect();
+        sync_vec(&self.pressed, pressed);
+        let (lx, ly) = pad.stick(Stick::Left);
+        let (rx, ry) = pad.stick(Stick::Right);
+        g.set_lx(lx);
+        g.set_ly(ly);
+        g.set_rx(rx);
+        g.set_ry(ry);
+        g.set_l2(pad.l2 as f32 / 255.0);
+        g.set_r2(pad.r2 as f32 / 255.0);
+        let matching = match self.cur().map(|(gi, si)| &self.lib.games[gi].scripts[si].trigger) {
+            Some(TriggerKind::Stick { stick, dir, min_mag }) => pad.stick_dir(*stick, *min_mag) == Some(*dir),
+            _ => false,
+        };
+        g.set_stick_matching(matching);
+
+        // Scripts en ejecucion.
+        let running = self.status.lock().map(|s| s.running.clone()).unwrap_or_default();
+        if running != self.running {
+            self.running = running;
+            dirty = true;
+        }
+
+        // Captura de tecla terminada.
+        if let Some(c) = self.capture {
+            if recorder::hook_finished() {
+                let key = recorder::hook_stop().and_then(|r| r.captured);
+                self.capture = None;
+                if let Some(k) = key {
+                    match c {
+                        Capture::Step(gi, si, i) => {
+                            if self.cur() == Some((gi, si)) {
+                                self.edit_step(i, |st| match &mut st.action {
+                                    Action::KeyTap { key, .. } | Action::KeyDown { key } | Action::KeyUp { key } => *key = k,
+                                    _ => {}
+                                });
+                            }
+                        }
+                        Capture::Picker => self.apply_picked(Target::Key(k)),
+                    }
+                    self.toast(format!("Tecla {}", k.name()), false);
+                }
+                dirty = true;
+            }
+        }
+
+        // Dialogos con tiempo.
+        match &self.dialog {
+            Dialog::Countdown(t, steps) => {
+                if t.elapsed() >= Duration::from_secs(3) {
+                    let flags = engine::spawn_run(steps.clone(), false);
+                    self.dialog = Dialog::Testing(flags);
+                }
+                dirty = true;
+            }
+            Dialog::Testing(flags) => {
+                if flags.done.load(Ordering::Relaxed) {
+                    self.dialog = Dialog::None;
+                    dirty = true;
+                }
+            }
+            Dialog::RecKb(..) => {
+                if recorder::hook_finished() {
+                    self.finish_kb_recording();
+                }
+                dirty = true;
+            }
+            Dialog::RecPad(..) => dirty = true,
+            _ => {}
+        }
+
+        // Deteccion del ejecutable.
+        if let Some((gi, t)) = self.detect {
+            if t.elapsed() >= Duration::from_secs(5) {
+                self.detect = None;
+                let exe = self.fg_exe.clone();
+                if gi < self.lib.games.len() && !exe.is_empty() {
+                    self.lib.games[gi].config.exe = exe.clone();
+                    let r = self.lib.save_game_config(gi);
+                    self.report(r);
+                    self.sync_engine();
+                    self.toast(format!("Ejecutable detectado: {exe}"), false);
+                }
+            }
+            dirty = true;
+        }
+
+        if self.toast.is_some() {
+            if self.toast.as_ref().is_some_and(|(_, _, t)| t.elapsed() > Duration::from_secs(4)) {
+                self.toast = None;
+            }
+            self.refresh_toast(ui);
+        }
+        dirty
+    }
 }
 
-impl eframe::App for App {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        let ctx = ui.ctx().clone();
-        self.check_detect_exe();
+macro_rules! on {
+    ($ui:expr, $ctl:expr, $name:ident, |$c:ident $(, $a:ident)*| $body:block) => {{
+        let ctl = $ctl.clone();
+        let weak = $ui.as_weak();
+        $ui.global::<App>().$name(move |$($a),*| {
+            let Some(ui) = weak.upgrade() else { return };
+            let Ok(mut guard) = ctl.try_borrow_mut() else { return };
+            let $c: &mut Ctl = &mut guard;
+            $body
+            $c.refresh(&ui);
+        });
+    }};
+}
 
-        egui::Panel::top("barra").show(ui, |ui| {
-            ui.add_space(4.0);
-            self.top_bar(ui);
-            ui.add_space(2.0);
-        });
-        egui::Panel::left("lista").default_size(300.0).show(ui, |ui| {
-            lista::show(self, ui);
-        });
-        egui::CentralPanel::default().show(ui, |ui| {
-            editor::show(self, ui);
-        });
-        self.dialogs(&ctx);
+/// Crea la ventana, conecta los callbacks y la ejecuta hasta que se cierre.
+pub fn run(
+    lib: Library,
+    tx: Sender<EngineMsg>,
+    shared: Arc<Mutex<Shared>>,
+    status: Arc<Mutex<EngineStatus>>,
+    pad_rec: Arc<Mutex<Option<PadRecorder>>>,
+) -> Result<(), slint::PlatformError> {
+    let ui = AppWindow::new()?;
+    engine::send_scripts(&tx, &lib);
 
-        // Refresco periodico (estado del motor, cuentas regresivas).
-        let fast = self.test.is_some() || self.rec.is_busy() || self.detect_exe.is_some();
-        ctx.request_repaint_after(Duration::from_millis(if fast { 50 } else { 250 }));
+    let ctl = Rc::new(RefCell::new(Ctl {
+        sel_game: if lib.games.is_empty() { None } else { Some(0) },
+        expanded: lib.games.first().map(|g| g.name.clone()).into_iter().collect(),
+        lib,
+        tx,
+        shared,
+        status,
+        pad_rec,
+        sel_script: None,
+        dialog: Dialog::None,
+        picker: None,
+        capture: None,
+        detect: None,
+        opt_mouse: false,
+        opt_moves: false,
+        toast: None,
+        running: HashSet::new(),
+        fg_exe: String::new(),
+        dialog_input: None,
+        tree: Rc::new(VecModel::default()),
+        steps: Rc::new(VecModel::default()),
+        pressed: Rc::new(VecModel::from(vec![false; Button::ALL.len()])),
+        selected_buttons: Rc::new(VecModel::from(vec![false; Button::ALL.len()])),
+        mapping: Rc::new(VecModel::default()),
+    }));
+
+    {
+        let c = ctl.borrow();
+        let g = ui.global::<App>();
+        g.set_tree(ModelRc::from(c.tree.clone()));
+        g.set_steps(ModelRc::from(c.steps.clone()));
+        g.set_pressed(ModelRc::from(c.pressed.clone()));
+        g.set_sel_buttons(ModelRc::from(c.selected_buttons.clone()));
+        g.set_mapping(ModelRc::from(c.mapping.clone()));
+        let keys: Vec<SharedString> = Key::all().iter().map(|k| ss(k.name())).collect();
+        g.set_key_names(ModelRc::from(Rc::new(VecModel::from(keys))));
+        let mice: Vec<SharedString> = MouseButton::ALL.iter().map(|b| ss(b.label())).collect();
+        g.set_mouse_names(ModelRc::from(Rc::new(VecModel::from(mice))));
     }
+
+    // --- Barra superior ---
+    on!(ui, ctl, on_toggle_macros, |c, on| {
+        c.lib.config.macros_enabled = on;
+        let r = c.lib.save_config();
+        c.report(r);
+        let _ = c.tx.send(EngineMsg::Enabled(on));
+        c.toast(if on { "Macros activadas" } else { "Macros en pausa" }, false);
+    });
+    on!(ui, ctl, on_stop_all, |c| {
+        let _ = c.tx.send(EngineMsg::StopAll);
+        c.toast("Se detuvieron todas las macros", false);
+    });
+    on!(ui, ctl, on_open_folder, |c| {
+        let _ = std::process::Command::new("explorer").arg(&c.lib.root).spawn();
+    });
+    on!(ui, ctl, on_reload, |c| {
+        let r = c.lib.reload();
+        c.report(r);
+        c.sel_script = None;
+        if c.sel_game.is_some_and(|g| g >= c.lib.games.len()) {
+            c.sel_game = None;
+        }
+        c.sync_engine();
+        c.toast("Scripts recargados", false);
+    });
+
+    // --- Lista ---
+    on!(ui, ctl, on_select_game, |c, gi| {
+        c.select_game(gi as usize);
+        c.sel_script = None;
+    });
+    on!(ui, ctl, on_toggle_expand, |c, gi| {
+        if let Some(name) = c.lib.games.get(gi as usize).map(|g| g.name.clone()) {
+            if !c.expanded.remove(&name) {
+                c.expanded.insert(name);
+            }
+        }
+    });
+    on!(ui, ctl, on_select_script, |c, gi, si| {
+        c.select_game(gi as usize);
+        c.sel_script = Some(si as usize);
+        c.stop_capture();
+    });
+    on!(ui, ctl, on_toggle_script, |c, gi, si, on| {
+        let (gi, si) = (gi as usize, si as usize);
+        if let Some(s) = c.lib.games.get_mut(gi).and_then(|g| g.scripts.get_mut(si)) {
+            s.enabled = on;
+            let r = c.lib.save_script(gi, si);
+            c.report(r);
+            c.sync_engine();
+        }
+    });
+    on!(ui, ctl, on_ask_new_game, |c| {
+        c.dialog_input = Some(String::new());
+        c.dialog = Dialog::NewGame;
+    });
+    on!(ui, ctl, on_ask_rename_game, |c| {
+        if let Some(gi) = c.sel_game {
+            c.dialog_input = Some(c.lib.games[gi].name.clone());
+            c.dialog = Dialog::RenameGame(gi);
+        }
+    });
+    on!(ui, ctl, on_ask_delete_game, |c| {
+        if let Some(gi) = c.sel_game {
+            c.dialog = Dialog::Confirm(Delete::Game(gi));
+        }
+    });
+    on!(ui, ctl, on_ask_delete_script, |c| {
+        if let Some((gi, si)) = c.cur() {
+            c.dialog = Dialog::Confirm(Delete::Script(gi, si));
+        }
+    });
+    on!(ui, ctl, on_new_script, |c| {
+        if let Some(gi) = c.sel_game {
+            let r = c.lib.add_script(gi, Script::default());
+            if let Some(si) = c.report(r) {
+                c.sel_script = Some(si);
+                c.expanded.insert(c.lib.games[gi].name.clone());
+            }
+            c.sync_engine();
+        }
+    });
+    on!(ui, ctl, on_duplicate_script, |c| {
+        if let Some((gi, si)) = c.cur() {
+            let mut copy = c.lib.games[gi].scripts[si].clone();
+            copy.name = format!("{} (copia)", copy.name);
+            copy.file.clear();
+            copy.enabled = false;
+            let r = c.lib.add_script(gi, copy);
+            if let Some(new) = c.report(r) {
+                c.sel_script = Some(new);
+            }
+            c.sync_engine();
+            c.toast("Script duplicado", false);
+        }
+    });
+    on!(ui, ctl, on_set_game_mode, |c, m| {
+        if let Some(gi) = c.sel_game {
+            c.lib.games[gi].config.mode = match m {
+                0 => GameMode::Always,
+                1 => GameMode::Foreground,
+                _ => GameMode::Off,
+            };
+            let r = c.lib.save_game_config(gi);
+            c.report(r);
+            c.sync_engine();
+        }
+    });
+    on!(ui, ctl, on_set_game_exe, |c, exe| {
+        if let Some(gi) = c.sel_game {
+            c.lib.games[gi].config.exe = exe.trim().to_string();
+            let r = c.lib.save_game_config(gi);
+            c.report(r);
+            c.sync_engine();
+        }
+    });
+    on!(ui, ctl, on_detect_exe, |c| {
+        if let Some(gi) = c.sel_game {
+            c.detect = Some((gi, Instant::now()));
+        }
+    });
+
+    // --- Script ---
+    on!(ui, ctl, on_set_name, |c, name| {
+        let name = name.to_string();
+        c.edit(|s| s.name = name);
+    });
+    on!(ui, ctl, on_set_enabled, |c, on| { c.edit(|s| s.enabled = on); });
+    on!(ui, ctl, on_set_trig_kind, |c, k| {
+        c.edit(|s| {
+            if trig_index(&s.trigger) != k {
+                s.trigger = make_trigger(k, primary_button(&s.trigger));
+            }
+        });
+    });
+    on!(ui, ctl, on_pad_click, |c, idx| {
+        let Some(&b) = Button::ALL.get(idx as usize) else { return };
+        c.edit(|s| match &mut s.trigger {
+            TriggerKind::Combo { buttons } => {
+                if let Some(p) = buttons.iter().position(|x| *x == b) {
+                    buttons.remove(p);
+                } else {
+                    buttons.push(b);
+                }
+            }
+            TriggerKind::Hold { button, .. } | TriggerKind::DoubleTap { button, .. } | TriggerKind::Release { button } => *button = b,
+            TriggerKind::Stick { stick, .. } => match b {
+                Button::L3 => *stick = Stick::Left,
+                Button::R3 => *stick = Stick::Right,
+                _ => {}
+            },
+            TriggerKind::Trigger { trigger, .. } => match b {
+                Button::L2 => *trigger = Trigger::L2,
+                Button::R2 => *trigger = Trigger::R2,
+                _ => {}
+            },
+        });
+    });
+    on!(ui, ctl, on_take_from_pad, |c| {
+        let pressed: Vec<Button> = c.pad().buttons.iter().collect();
+        if pressed.is_empty() {
+            c.toast("Mantene la combinacion presionada en el mando", true);
+        } else {
+            c.edit(|s| s.trigger = TriggerKind::Combo { buttons: pressed });
+        }
+    });
+    on!(ui, ctl, on_clear_combo, |c| {
+        c.edit(|s| {
+            if let TriggerKind::Combo { buttons } = &mut s.trigger {
+                buttons.clear();
+            }
+        });
+    });
+    on!(ui, ctl, on_set_hold, |c, v| {
+        c.edit(|s| {
+            if let TriggerKind::Hold { ms, .. } = &mut s.trigger {
+                *ms = v.max(0) as u32;
+            }
+        });
+    });
+    on!(ui, ctl, on_set_gap, |c, v| {
+        c.edit(|s| {
+            if let TriggerKind::DoubleTap { max_gap_ms, .. } = &mut s.trigger {
+                *max_gap_ms = v.max(0) as u32;
+            }
+        });
+    });
+    on!(ui, ctl, on_set_stick_right, |c, right| {
+        c.edit(|s| {
+            if let TriggerKind::Stick { stick, .. } = &mut s.trigger {
+                *stick = if right { Stick::Right } else { Stick::Left };
+            }
+        });
+    });
+    on!(ui, ctl, on_set_dir, |c, d| {
+        c.edit(|s| {
+            if let TriggerKind::Stick { dir, .. } = &mut s.trigger {
+                *dir = DIRS[(d as usize).min(7)];
+            }
+        });
+    });
+    on!(ui, ctl, on_set_mag, |c, v| {
+        c.edit(|s| {
+            if let TriggerKind::Stick { min_mag, .. } = &mut s.trigger {
+                *min_mag = (v * 100.0).round() / 100.0;
+            }
+        });
+    });
+    on!(ui, ctl, on_set_r2, |c, r2| {
+        c.edit(|s| {
+            if let TriggerKind::Trigger { trigger, .. } = &mut s.trigger {
+                *trigger = if r2 { Trigger::R2 } else { Trigger::L2 };
+            }
+        });
+    });
+    on!(ui, ctl, on_set_threshold, |c, v| {
+        c.edit(|s| {
+            if let TriggerKind::Trigger { threshold, .. } = &mut s.trigger {
+                *threshold = v.clamp(1, 255) as u8;
+            }
+        });
+    });
+    on!(ui, ctl, on_set_run_mode, |c, m| {
+        c.edit(|s| {
+            s.run_mode = match m {
+                0 => RunMode::Once,
+                1 => RunMode::RepeatWhileHeld,
+                _ => RunMode::Toggle,
+            }
+        });
+    });
+    on!(ui, ctl, on_set_cancel, |c, on| { c.edit(|s| s.cancel_on_release = on); });
+
+    // --- Pasos ---
+    on!(ui, ctl, on_add_step, |c, kind| {
+        let action = make_action(kind, &Action::Wait);
+        c.edit(|s| s.steps.push(Step { delay_ms: 100, action }));
+    });
+    on!(ui, ctl, on_clear_steps, |c| { c.edit(|s| s.steps.clear()); });
+    on!(ui, ctl, on_step_delay, |c, i, v| { c.edit_step(i as usize, |st| st.delay_ms = v.max(0) as u32); });
+    on!(ui, ctl, on_step_kind, |c, i, k| {
+        c.edit_step(i as usize, |st| {
+            if action_kind(&st.action) != k {
+                st.action = make_action(k, &st.action);
+            }
+        });
+    });
+    on!(ui, ctl, on_step_pick_key, |c, i| {
+        if let Some((gi, si)) = c.cur() {
+            c.stop_capture();
+            c.picker = Some(PickFor::Step(gi, si, i as usize));
+        }
+    });
+    on!(ui, ctl, on_step_capture, |c, i| {
+        if let Some((gi, si)) = c.cur() {
+            c.start_capture(Capture::Step(gi, si, i as usize));
+        }
+    });
+    on!(ui, ctl, on_step_mouse, |c, i, m| {
+        let b = MouseButton::ALL[(m as usize).min(4)];
+        c.edit_step(i as usize, |st| match &mut st.action {
+            Action::MouseClick { button, .. } | Action::MouseDown { button } | Action::MouseUp { button } => *button = b,
+            _ => {}
+        });
+    });
+    on!(ui, ctl, on_step_hold, |c, i, v| {
+        c.edit_step(i as usize, |st| match &mut st.action {
+            Action::KeyTap { hold_ms, .. } | Action::MouseClick { hold_ms, .. } => *hold_ms = v.max(0) as u32,
+            _ => {}
+        });
+    });
+    on!(ui, ctl, on_step_dx, |c, i, v| {
+        c.edit_step(i as usize, |st| {
+            if let Action::MouseMove { dx, .. } = &mut st.action {
+                *dx = v;
+            }
+        });
+    });
+    on!(ui, ctl, on_step_dy, |c, i, v| {
+        c.edit_step(i as usize, |st| {
+            if let Action::MouseMove { dy, .. } = &mut st.action {
+                *dy = v;
+            }
+        });
+    });
+    on!(ui, ctl, on_step_delta, |c, i, v| {
+        c.edit_step(i as usize, |st| {
+            if let Action::Wheel { delta } = &mut st.action {
+                *delta = v;
+            }
+        });
+    });
+    on!(ui, ctl, on_step_move, |c, i, dir| {
+        let i = i as usize;
+        c.edit(|s| {
+            let j = i as i64 + dir as i64;
+            if j >= 0 && (j as usize) < s.steps.len() && i < s.steps.len() {
+                s.steps.swap(i, j as usize);
+            }
+        });
+    });
+    on!(ui, ctl, on_step_dup, |c, i| {
+        c.edit(|s| {
+            if let Some(st) = s.steps.get(i as usize).cloned() {
+                s.steps.insert(i as usize + 1, st);
+            }
+        });
+    });
+    on!(ui, ctl, on_step_remove, |c, i| {
+        c.edit(|s| {
+            if (i as usize) < s.steps.len() {
+                s.steps.remove(i as usize);
+            }
+        });
+    });
+
+    // --- Grabacion y prueba ---
+    on!(ui, ctl, on_set_opt_mouse, |c, on| {
+        c.opt_mouse = on;
+        if !on {
+            c.opt_moves = false;
+        }
+    });
+    on!(ui, ctl, on_set_opt_moves, |c, on| { c.opt_moves = on; });
+    on!(ui, ctl, on_record_kb, |c| {
+        if let Some((gi, si)) = c.cur() {
+            c.stop_capture();
+            let mode = HookMode::Record {
+                mouse: c.opt_mouse,
+                moves: c.opt_mouse && c.opt_moves,
+            };
+            recorder::hook_start(mode, c.lib.config.stop_record_key);
+            c.dialog = Dialog::RecKb(gi, si);
+        }
+    });
+    on!(ui, ctl, on_record_pad, |c| {
+        if let Some((gi, si)) = c.cur() {
+            let _ = c.tx.send(EngineMsg::Paused(true));
+            let pad = c.pad();
+            *c.pad_rec.lock().unwrap() = Some(PadRecorder::new(pad));
+            c.dialog = Dialog::RecPad(gi, si);
+        }
+    });
+    on!(ui, ctl, on_test_run, |c| {
+        if let Some((gi, si)) = c.cur() {
+            let steps = c.lib.games[gi].scripts[si].steps.clone();
+            if steps.is_empty() {
+                c.toast("El script no tiene pasos", true);
+            } else {
+                c.dialog = Dialog::Countdown(Instant::now(), steps);
+            }
+        }
+    });
+    on!(ui, ctl, on_rec_stop, |c| {
+        match std::mem::replace(&mut c.dialog, Dialog::None) {
+            Dialog::Testing(flags) => flags.cancel.store(true, Ordering::Relaxed),
+            Dialog::RecKb(gi, si) => {
+                c.dialog = Dialog::RecKb(gi, si);
+                c.finish_kb_recording();
+            }
+            Dialog::RecPad(gi, si) => {
+                let _ = c.tx.send(EngineMsg::Paused(false));
+                let rec = c.pad_rec.lock().unwrap().take();
+                match rec {
+                    Some(rec) if !rec.inputs().is_empty() => {
+                        let inputs = rec.inputs();
+                        c.dialog = Dialog::Mapping(Mapping {
+                            gi,
+                            si,
+                            targets: vec![Target::None; inputs.len()],
+                            inputs,
+                            events: rec.events,
+                        });
+                    }
+                    _ => c.toast("No se grabo ningun boton", false),
+                }
+            }
+            other => c.dialog = other,
+        }
+    });
+    on!(ui, ctl, on_map_pick, |c, i| {
+        c.picker = Some(PickFor::Map(i as usize));
+    });
+    on!(ui, ctl, on_result_choice, |c, choice| {
+        if let Dialog::Result(gi, si, steps) = std::mem::replace(&mut c.dialog, Dialog::None) {
+            if choice != 3 && gi < c.lib.games.len() && si < c.lib.games[gi].scripts.len() {
+                let list = &mut c.lib.games[gi].scripts[si].steps;
+                if choice == 1 {
+                    *list = steps;
+                } else {
+                    list.extend(steps);
+                }
+                let r = c.lib.save_script(gi, si);
+                c.report(r);
+                c.sync_engine();
+                c.toast("Pasos guardados", false);
+            }
+        }
+    });
+    on!(ui, ctl, on_dialog_cancel, |c| { c.close_dialog(); });
+    on!(ui, ctl, on_dialog_ok, |c, text| {
+        let text = text.trim().to_string();
+        match std::mem::replace(&mut c.dialog, Dialog::None) {
+            Dialog::Confirm(Delete::Game(gi)) => {
+                let r = c.lib.delete_game(gi);
+                c.report(r);
+                c.sel_game = None;
+                c.sel_script = None;
+                c.sync_engine();
+                c.toast("Juego borrado", false);
+            }
+            Dialog::Confirm(Delete::Script(gi, si)) => {
+                let r = c.lib.delete_script(gi, si);
+                c.report(r);
+                c.sel_script = None;
+                c.sync_engine();
+                c.toast("Script borrado", false);
+            }
+            Dialog::NewGame => {
+                if text.is_empty() {
+                    c.dialog = Dialog::NewGame;
+                } else {
+                    let r = c.lib.create_game(&text);
+                    if let Some(gi) = c.report(r) {
+                        c.select_game(gi);
+                    }
+                }
+            }
+            Dialog::RenameGame(gi) => {
+                if !text.is_empty() {
+                    let old = c.lib.games[gi].name.clone();
+                    let r = c.lib.rename_game(gi, &text);
+                    if c.report(r).is_some() {
+                        c.expanded.remove(&old);
+                        c.expanded.insert(c.lib.games[gi].name.clone());
+                    }
+                    c.sync_engine();
+                }
+            }
+            Dialog::Mapping(m) => {
+                let pairs: Vec<(PadInput, Target)> = m.inputs.iter().copied().zip(m.targets.iter().copied()).collect();
+                let lookup = move |inp: PadInput| pairs.iter().find(|(i, _)| *i == inp).map_or(Target::None, |(_, t)| *t);
+                let steps = recorder::pad_events_to_steps(&m.events, &lookup);
+                if steps.is_empty() {
+                    c.toast("Asigna al menos una tecla", true);
+                    c.dialog = Dialog::Mapping(m);
+                } else {
+                    c.dialog = Dialog::Result(m.gi, m.si, steps);
+                }
+            }
+            other => c.dialog = other,
+        }
+    });
+
+    // --- Selector de teclas ---
+    on!(ui, ctl, on_picker_key, |c, i| {
+        if let Some(&k) = Key::all().get(i as usize) {
+            c.apply_picked(Target::Key(k));
+        }
+    });
+    on!(ui, ctl, on_picker_mouse, |c, i| {
+        if let Some(&b) = MouseButton::ALL.get(i as usize) {
+            c.apply_picked(Target::Mouse(b));
+        }
+    });
+    on!(ui, ctl, on_picker_none, |c| { c.apply_picked(Target::None); });
+    on!(ui, ctl, on_picker_capture, |c| { c.start_capture(Capture::Picker); });
+    on!(ui, ctl, on_picker_close, |c| {
+        if c.capture == Some(Capture::Picker) {
+            c.stop_capture();
+        }
+        c.picker = None;
+    });
+
+    ctl.borrow_mut().refresh(&ui);
+
+    // Refresco periodico: mando en vivo, estado del motor, dialogos con tiempo.
+    let timer = Timer::default();
+    {
+        let ctl = ctl.clone();
+        let weak = ui.as_weak();
+        timer.start(TimerMode::Repeated, Duration::from_millis(30), move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let Ok(mut c) = ctl.try_borrow_mut() else { return };
+            if c.tick(&ui) {
+                c.refresh(&ui);
+            }
+        });
+    }
+
+    ui.run()
 }

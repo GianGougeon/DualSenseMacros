@@ -1,0 +1,657 @@
+// Panel central: datos del juego y editor del script.
+
+import { CheckBox, ComboBox, LineEdit, ScrollView, Slider, Switch } from "std-widgets.slint";
+import { App, StepRow, Theme } from "state.slint";
+import { ActionButton, Badge, Card, Icon, IconButton, IndexCombo, NumField, PulseDot, SectionTitle, Segmented } from "widgets.slint";
+import { Controller, DirPicker, TriggerBar } from "controller.slint";
+
+component Label inherits Text {
+    font-size: 12px;
+    color: Theme.text-dim;
+    vertical-alignment: center;
+}
+
+component Hint inherits Text {
+    font-size: 12px;
+    color: Theme.text-faint;
+    wrap: word-wrap;
+}
+
+component Welcome inherits Card {
+    VerticalLayout {
+        padding: 32px;
+        spacing: 14px;
+        alignment: center;
+        Text {
+            text: "DualSense Macros";
+            font-size: 26px;
+            font-weight: 700;
+            color: Theme.text;
+            horizontal-alignment: center;
+        }
+        Text {
+            text: "Crea un juego a la izquierda y agregale scripts.\nLos botones que presiones en el mando se iluminan.";
+            font-size: 13px;
+            color: Theme.text-dim;
+            horizontal-alignment: center;
+        }
+        HorizontalLayout {
+            alignment: center;
+            Controller {
+                width: 560px;
+                interactive: false;
+                sel: [];
+            }
+        }
+        HorizontalLayout {
+            alignment: center;
+            ActionButton {
+                icon: "\u{E710}";
+                text: "Nuevo juego";
+                primary: true;
+                clicked => { App.ask-new-game(); }
+            }
+        }
+    }
+}
+
+component GameCard inherits Card {
+    VerticalLayout {
+        padding: 18px;
+        spacing: 14px;
+        HorizontalLayout {
+            spacing: 10px;
+            Icon {
+                text: "\u{E7FC}";
+                font-size: 22px;
+                color: Theme.accent.brighter(0.3);
+            }
+            Text {
+                text: App.game-name;
+                font-size: 20px;
+                font-weight: 700;
+                color: Theme.text;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            Badge {
+                y: (parent.height - self.height) / 2;
+                text: App.game-active-now ? "ACTIVO AHORA" : "INACTIVO";
+                tint: App.game-active-now ? Theme.success : Theme.text-faint;
+            }
+            Rectangle { horizontal-stretch: 1; }
+            ActionButton {
+                icon: "\u{E710}";
+                text: "Nuevo script";
+                primary: true;
+                clicked => { App.new-script(); }
+            }
+            ActionButton {
+                icon: "\u{E70F}";
+                text: "Renombrar";
+                clicked => { App.ask-rename-game(); }
+            }
+            ActionButton {
+                icon: "\u{E74D}";
+                text: "Borrar";
+                danger: true;
+                clicked => { App.ask-delete-game(); }
+            }
+        }
+        HorizontalLayout {
+            spacing: 12px;
+            Label { text: "Se activa:"; }
+            Segmented {
+                segment-width: 168px;
+                options: ["Siempre", "Con el juego al frente", "Apagado"];
+                current: App.game-mode;
+                picked(i) => { App.set-game-mode(i); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+        }
+        HorizontalLayout {
+            spacing: 12px;
+            Label { text: "Ejecutable:"; }
+            exe := LineEdit {
+                width: 220px;
+                placeholder-text: "GTA5.exe";
+                text <=> App.game-exe;
+                accepted(t) => { App.set-game-exe(t); }
+                edited(t) => { App.set-game-exe(t); }
+            }
+            ActionButton {
+                icon: "\u{E721}";
+                text: App.detect-text != "" ? App.detect-text : "Detectar";
+                active: App.detect-text != "";
+                clicked => { App.detect-exe(); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+        }
+    }
+}
+
+component ScriptHeader inherits Card {
+    HorizontalLayout {
+        padding: 14px;
+        padding-left: 18px;
+        spacing: 12px;
+        Icon {
+            text: "\u{E945}";
+            font-size: 18px;
+            color: Theme.accent.brighter(0.3);
+        }
+        LineEdit {
+            horizontal-stretch: 1;
+            placeholder-text: "Nombre del script";
+            text <=> App.s-name;
+            edited(t) => { App.set-name(t); }
+        }
+        if App.running-now : HorizontalLayout {
+            spacing: 6px;
+            PulseDot {
+                y: (parent.height - self.height) / 2;
+                tint: Theme.pressed;
+            }
+            Text {
+                text: "Ejecutando";
+                color: Theme.pressed;
+                font-size: 12px;
+                vertical-alignment: center;
+            }
+        }
+        Switch {
+            text: "Activo";
+            checked <=> App.s-enabled;
+            toggled => { App.set-enabled(self.checked); }
+        }
+        ActionButton {
+            icon: "\u{E768}";
+            text: "Probar";
+            primary: true;
+            clicked => { App.test-run(); }
+        }
+        IconButton {
+            y: (parent.height - self.height) / 2;
+            icon: "\u{E8C8}";
+            hint: "Duplicar script";
+            clicked => { App.duplicate-script(); }
+        }
+        IconButton {
+            y: (parent.height - self.height) / 2;
+            icon: "\u{E74D}";
+            hint: "Eliminar script";
+            danger: true;
+            clicked => { App.ask-delete-script(); }
+        }
+    }
+}
+
+component TriggerParams inherits VerticalLayout {
+    spacing: 12px;
+    alignment: start;
+    if App.trig-kind == 0 : VerticalLayout {
+        spacing: 10px;
+        Text {
+            text: "Combinacion de botones";
+            font-size: 14px;
+            font-weight: 600;
+            color: Theme.text;
+        }
+        Hint { text: "Hace clic en los botones del dibujo para agregarlos o quitarlos. Se dispara cuando estan todos presionados a la vez."; }
+        Hint { text: "Tambien podes mantener la combinacion en el mando real y tocar \"Tomar del mando\"."; }
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            ActionButton {
+                icon: "\u{E7FC}";
+                text: "Tomar del mando";
+                clicked => { App.take-from-pad(); }
+            }
+            ActionButton {
+                icon: "\u{E894}";
+                text: "Limpiar";
+                clicked => { App.clear-combo(); }
+            }
+        }
+        Hint { text: "Si otro script usa una combinacion mas grande que incluye esta, gana la mas grande."; }
+    }
+    if App.trig-kind == 1 : VerticalLayout {
+        spacing: 10px;
+        Text { text: "Mantener presionado"; font-size: 14px; font-weight: 600; color: Theme.text; }
+        Hint { text: "Elegi el boton en el dibujo. Se dispara al mantenerlo el tiempo indicado."; }
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            Label { text: "Al menos"; }
+            NumField {
+                width: 120px;
+                minimum: 50;
+                maximum: 10000;
+                step: 50;
+                unit: "ms";
+                source: App.hold-ms;
+                edited(v) => { App.set-hold(v); }
+            }
+        }
+    }
+    if App.trig-kind == 2 : VerticalLayout {
+        spacing: 10px;
+        Text { text: "Doble toque"; font-size: 14px; font-weight: 600; color: Theme.text; }
+        Hint { text: "Elegi el boton en el dibujo. Dos toques seguidos lo disparan."; }
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            Label { text: "Maximo entre toques"; }
+            NumField {
+                width: 120px;
+                minimum: 50;
+                maximum: 2000;
+                step: 25;
+                unit: "ms";
+                source: App.gap-ms;
+                edited(v) => { App.set-gap(v); }
+            }
+        }
+    }
+    if App.trig-kind == 3 : VerticalLayout {
+        spacing: 10px;
+        Text { text: "Al soltar"; font-size: 14px; font-weight: 600; color: Theme.text; }
+        Hint { text: "Elegi el boton en el dibujo. Se dispara en el momento en que lo soltas."; }
+    }
+    if App.trig-kind == 4 : VerticalLayout {
+        spacing: 10px;
+        Text { text: "Direccion de stick"; font-size: 14px; font-weight: 600; color: Theme.text; }
+        Segmented {
+            segment-width: 100px;
+            options: ["Izquierdo", "Derecho"];
+            current: App.stick-right ? 1 : 0;
+            picked(i) => { App.set-stick-right(i == 1); }
+        }
+        HorizontalLayout {
+            alignment: start;
+            DirPicker {
+                current: App.stick-dir;
+                min-mag: App.stick-mag;
+                sx: App.stick-right ? App.rx : App.lx;
+                sy: App.stick-right ? App.ry : App.ly;
+                matching: App.stick-matching;
+                picked(d) => { App.set-dir(d); }
+            }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Label { text: "Inclinacion minima"; }
+            Slider {
+                minimum: 0.2;
+                maximum: 1.0;
+                step: 0.05;
+                value <=> App.stick-mag;
+                changed(v) => { App.set-mag(v); }
+            }
+            Label { text: Math.round(App.stick-mag * 100) + "%"; }
+        }
+    }
+    if App.trig-kind == 5 : VerticalLayout {
+        spacing: 10px;
+        Text { text: "Gatillo analogico"; font-size: 14px; font-weight: 600; color: Theme.text; }
+        Segmented {
+            segment-width: 70px;
+            options: ["L2", "R2"];
+            current: App.trig-r2 ? 1 : 0;
+            picked(i) => { App.set-r2(i == 1); }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Label { text: "Umbral"; }
+            Slider {
+                minimum: 1;
+                maximum: 255;
+                step: 1;
+                value <=> App.threshold;
+                changed(v) => { App.set-threshold(Math.round(v)); }
+            }
+            Label { text: Math.round(App.threshold); }
+        }
+        TriggerBar {
+            value: App.trig-r2 ? App.r2 : App.l2;
+            threshold: Math.round(App.threshold);
+        }
+        Hint { text: "La barra muestra el gatillo en vivo; la linea azul es el umbral."; }
+    }
+}
+
+component TriggerCard inherits Card {
+    VerticalLayout {
+        padding: 18px;
+        spacing: 14px;
+        SectionTitle {
+            icon: "\u{E7FC}";
+            text: "Disparador";
+            subtitle: App.trig-desc;
+        }
+        Segmented {
+            options: ["Combinacion", "Mantener", "Doble toque", "Al soltar", "Stick", "Gatillo"];
+            current: App.trig-kind;
+            picked(i) => { App.set-trig-kind(i); }
+        }
+        HorizontalLayout {
+            spacing: 20px;
+            Controller {
+                width: 470px;
+                clicked(b) => { App.pad-click(b); }
+            }
+            TriggerParams {
+                horizontal-stretch: 1;
+            }
+        }
+        Rectangle {
+            height: 1px;
+            background: Theme.border;
+        }
+        HorizontalLayout {
+            spacing: 12px;
+            Label { text: "Ejecucion:"; }
+            Segmented {
+                segment-width: 150px;
+                options: ["Una vez", "Repetir al mantener", "Bucle on/off"];
+                current: App.run-mode;
+                picked(i) => { App.set-run-mode(i); }
+            }
+            CheckBox {
+                text: "Cortar al soltar";
+                checked <=> App.cancel-release;
+                toggled => { App.set-cancel(self.checked); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+        }
+    }
+}
+
+component KeyChip inherits Rectangle {
+    in property <string> text;
+    in property <bool> capturing;
+    callback clicked;
+    height: 30px;
+    width: max(64px, txt.preferred-width + 24px);
+    border-radius: 6px;
+    background: capturing ? Theme.pressed.transparentize(0.8) : ta.has-hover ? Theme.accent-soft : Theme.bg;
+    animate background { duration: 150ms; }
+    border-width: 1px;
+    border-color: capturing ? Theme.pressed : ta.has-hover ? Theme.accent : Theme.border;
+    animate border-color { duration: 150ms; }
+    txt := Text {
+        text: root.capturing ? "Presiona una tecla..." : root.text;
+        font-size: 12px;
+        font-weight: 600;
+        color: root.capturing ? Theme.pressed : Theme.text;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component StepView inherits Rectangle {
+    in property <StepRow> info;
+    in property <int> index;
+    in property <int> count;
+    height: 48px;
+    border-radius: 8px;
+    background: ta.has-hover ? Theme.card-hover : transparent;
+    animate background { duration: 140ms; }
+    ta := TouchArea { }
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 10px;
+        Rectangle {
+            width: 26px;
+            height: 26px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 13px;
+            background: Theme.accent-soft;
+            Text {
+                text: root.index + 1;
+                font-size: 11px;
+                font-weight: 700;
+                color: Theme.accent.brighter(0.4);
+            }
+        }
+        Icon {
+            text: "\u{E823}";
+            font-size: 13px;
+            color: Theme.text-faint;
+        }
+        NumField {
+            y: (parent.height - self.height) / 2;
+            width: 108px;
+            maximum: 600000;
+            step: 10;
+            unit: "ms";
+            source: root.info.delay;
+            edited(v) => { App.step-delay(root.index, v); }
+        }
+        IndexCombo {
+            y: (parent.height - self.height) / 2;
+            height: 32px;
+            width: 160px;
+            model: ["Tecla (pulsar)", "Tecla abajo", "Tecla arriba", "Clic raton", "Raton abajo", "Raton arriba", "Mover raton", "Rueda", "Esperar"];
+            source: root.info.kind;
+            picked(k) => { App.step-kind(root.index, k); }
+        }
+        if root.info.kind <= 2 : HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            KeyChip {
+                y: (parent.height - self.height) / 2;
+                text: root.info.key;
+                capturing: root.info.capturing;
+                clicked => { App.step-pick-key(root.index); }
+            }
+            IconButton {
+                y: (parent.height - self.height) / 2;
+                icon: "\u{E765}";
+                hint: "Capturar del teclado";
+                clicked => { App.step-capture(root.index); }
+            }
+        }
+        if root.info.kind >= 3 && root.info.kind <= 5 : IndexCombo {
+            y: (parent.height - self.height) / 2;
+            height: 32px;
+            width: 160px;
+            model: App.mouse-names;
+            source: root.info.mouse;
+            picked(m) => { App.step-mouse(root.index, m); }
+        }
+        if root.info.kind == 0 || root.info.kind == 3 : HorizontalLayout {
+            spacing: 6px;
+            alignment: start;
+            Label { text: "mantener"; }
+            NumField {
+                y: (parent.height - self.height) / 2;
+                maximum: 60000;
+                step: 10;
+                unit: "ms";
+                source: root.info.hold;
+                edited(v) => { App.step-hold(root.index, v); }
+            }
+        }
+        if root.info.kind == 6 : HorizontalLayout {
+            spacing: 6px;
+            alignment: start;
+            Label { text: "X"; }
+            NumField {
+                y: (parent.height - self.height) / 2;
+                minimum: -5000;
+                maximum: 5000;
+                unit: "px";
+                source: root.info.dx;
+                edited(v) => { App.step-dx(root.index, v); }
+            }
+            Label { text: "Y"; }
+            NumField {
+                y: (parent.height - self.height) / 2;
+                minimum: -5000;
+                maximum: 5000;
+                unit: "px";
+                source: root.info.dy;
+                edited(v) => { App.step-dy(root.index, v); }
+            }
+        }
+        if root.info.kind == 7 : HorizontalLayout {
+            spacing: 6px;
+            alignment: start;
+            NumField {
+                y: (parent.height - self.height) / 2;
+                minimum: -1200;
+                maximum: 1200;
+                step: 120;
+                source: root.info.delta;
+                edited(v) => { App.step-delta(root.index, v); }
+            }
+            Label { text: "120 = una muesca arriba"; }
+        }
+        if root.info.kind == 8 : Label { text: "solo espera"; }
+        Rectangle { horizontal-stretch: 1; }
+        HorizontalLayout {
+            spacing: 2px;
+            opacity: ta.has-hover ? 1 : 0.45;
+            animate opacity { duration: 160ms; }
+            IconButton {
+                y: (parent.height - self.height) / 2;
+                icon: "\u{E70E}";
+                hint: "Subir";
+                enabled: root.index > 0;
+                clicked => { App.step-move(root.index, -1); }
+            }
+            IconButton {
+                y: (parent.height - self.height) / 2;
+                icon: "\u{E70D}";
+                hint: "Bajar";
+                enabled: root.index + 1 < root.count;
+                clicked => { App.step-move(root.index, 1); }
+            }
+            IconButton {
+                y: (parent.height - self.height) / 2;
+                icon: "\u{E8C8}";
+                hint: "Duplicar";
+                clicked => { App.step-dup(root.index); }
+            }
+            IconButton {
+                y: (parent.height - self.height) / 2;
+                icon: "\u{E74D}";
+                hint: "Eliminar";
+                danger: true;
+                clicked => { App.step-remove(root.index); }
+            }
+        }
+    }
+}
+
+component StepsCard inherits Card {
+    VerticalLayout {
+        padding: 18px;
+        spacing: 12px;
+        SectionTitle {
+            icon: "\u{E8FD}";
+            text: "Pasos";
+            subtitle: App.total-text;
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            ActionButton {
+                icon: "\u{E7C8}";
+                text: "Grabar mando";
+                clicked => { App.record-pad(); }
+            }
+            ActionButton {
+                icon: "\u{E765}";
+                text: "Grabar teclado";
+                clicked => { App.record-kb(); }
+            }
+            CheckBox {
+                text: "con clics y rueda";
+                checked <=> App.opt-mouse;
+                toggled => { App.set-opt-mouse(self.checked); }
+            }
+            CheckBox {
+                text: "y movimiento";
+                enabled: App.opt-mouse;
+                checked <=> App.opt-moves;
+                toggled => { App.set-opt-moves(self.checked); }
+            }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            alignment: start;
+            ActionButton { icon: "\u{E765}"; text: "Tecla"; clicked => { App.add-step(0); } }
+            ActionButton { icon: "\u{E962}"; text: "Clic"; clicked => { App.add-step(3); } }
+            ActionButton { icon: "\u{E823}"; text: "Espera"; clicked => { App.add-step(8); } }
+            ActionButton { icon: "\u{E7C2}"; text: "Mover raton"; clicked => { App.add-step(6); } }
+            ActionButton { icon: "\u{E74A}"; text: "Rueda"; clicked => { App.add-step(7); } }
+            Rectangle { width: 12px; }
+            if App.steps.length > 0 : ActionButton {
+                icon: "\u{E894}";
+                text: "Borrar todos";
+                danger: true;
+                clicked => { App.clear-steps(); }
+            }
+        }
+        Rectangle {
+            height: 1px;
+            background: Theme.border;
+        }
+        if App.steps.length == 0 : Text {
+            text: "Sin pasos todavia. Agrega pasos con los botones de arriba o graba una secuencia.";
+            color: Theme.text-faint;
+            font-size: 12px;
+        }
+        for step[i] in App.steps : StepView {
+            info: step;
+            index: i;
+            count: App.steps.length;
+        }
+    }
+}
+
+component NoScript inherits Card {
+    VerticalLayout {
+        padding: 28px;
+        spacing: 12px;
+        alignment: center;
+        Text {
+            text: "Elegi un script de la lista o crea uno nuevo.";
+            font-size: 14px;
+            color: Theme.text-dim;
+            horizontal-alignment: center;
+        }
+        HorizontalLayout {
+            alignment: center;
+            Controller {
+                width: 480px;
+                interactive: false;
+                sel: [];
+            }
+        }
+    }
+}
+
+export component Editor inherits Rectangle {
+    background: Theme.bg;
+    ScrollView {
+        VerticalLayout {
+            padding: 20px;
+            spacing: 16px;
+            alignment: start;
+            if !App.has-game : Welcome { }
+            if App.has-game : GameCard { }
+            if App.has-game && !App.has-script : NoScript { }
+            if App.has-script : ScriptHeader { }
+            if App.has-script : TriggerCard { }
+            if App.has-script : StepsCard { }
+        }
+    }
+}

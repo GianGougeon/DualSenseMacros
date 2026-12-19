@@ -1,0 +1,153 @@
+// Panel izquierdo: carpetas de juegos y sus scripts.
+
+import { ListView, Switch } from "std-widgets.slint";
+import { App, Theme, TreeRow } from "state.slint";
+import { Icon, IconButton, PulseDot } from "widgets.slint";
+
+component GameRow inherits Rectangle {
+    in property <TreeRow> item;
+    height: 40px;
+    border-radius: 8px;
+    background: item.selected ? Theme.accent-soft : ta.has-hover ? Theme.card-hover : transparent;
+    animate background { duration: 150ms; easing: ease-out; }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { App.select-game(root.item.game); }
+    }
+    HorizontalLayout {
+        padding-left: 6px;
+        padding-right: 8px;
+        spacing: 6px;
+        IconButton {
+            icon: root.item.expanded ? "\u{E70D}" : "\u{E76C}";
+            width: 24px;
+            height: 24px;
+            y: (parent.height - self.height) / 2;
+            clicked => { App.toggle-expand(root.item.game); }
+        }
+        Icon {
+            text: "\u{E7FC}";
+            font-size: 16px;
+            color: root.item.active-now ? Theme.success : Theme.text-faint;
+            animate color { duration: 300ms; }
+        }
+        Text {
+            text: root.item.name;
+            font-size: 13px;
+            font-weight: 600;
+            color: Theme.text;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+        }
+        Text {
+            text: root.item.detail;
+            font-size: 11px;
+            color: Theme.text-faint;
+            vertical-alignment: center;
+        }
+    }
+}
+
+component ScriptRow inherits Rectangle {
+    in property <TreeRow> item;
+    height: 44px;
+    border-radius: 8px;
+    background: item.selected ? Theme.raised : ta.has-hover ? Theme.card-hover : transparent;
+    animate background { duration: 150ms; easing: ease-out; }
+    // Barra de acento a la izquierda cuando esta seleccionado.
+    Rectangle {
+        x: 0;
+        width: 3px;
+        height: root.item.selected ? parent.height - 16px : 0px;
+        y: (parent.height - self.height) / 2;
+        border-radius: 2px;
+        background: Theme.accent;
+        animate height, y { duration: 200ms; easing: ease-out; }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { App.select-script(root.item.game, root.item.script); }
+    }
+    HorizontalLayout {
+        padding-left: 34px;
+        padding-right: 6px;
+        spacing: 8px;
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            spacing: 1px;
+            HorizontalLayout {
+                spacing: 6px;
+                if root.item.running : PulseDot {
+                    y: (parent.height - self.height) / 2;
+                    tint: Theme.pressed;
+                }
+                Text {
+                    text: root.item.name;
+                    font-size: 13px;
+                    color: root.item.enabled ? Theme.text : Theme.text-dim;
+                    overflow: elide;
+                }
+            }
+            Text {
+                text: root.item.detail;
+                font-size: 11px;
+                color: Theme.text-faint;
+                overflow: elide;
+            }
+        }
+        Switch {
+            checked: root.item.enabled;
+            toggled => { App.toggle-script(root.item.game, root.item.script, self.checked); }
+        }
+    }
+}
+
+export component Sidebar inherits Rectangle {
+    background: Theme.sidebar;
+    VerticalLayout {
+        padding: 12px;
+        spacing: 8px;
+        HorizontalLayout {
+            spacing: 8px;
+            padding-left: 4px;
+            Text {
+                text: "Juegos";
+                font-size: 16px;
+                font-weight: 700;
+                color: Theme.text;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            IconButton {
+                icon: "\u{E710}";
+                hint: "Nuevo juego";
+                clicked => { App.ask-new-game(); }
+            }
+        }
+        Rectangle {
+            height: 1px;
+            background: Theme.border;
+        }
+        if App.tree.length == 0 : Text {
+            text: "Todavia no hay juegos.\nCrea uno con +.";
+            color: Theme.text-faint;
+            font-size: 12px;
+            horizontal-alignment: center;
+        }
+        ListView {
+            vertical-stretch: 1;
+            for row in App.tree : VerticalLayout {
+                padding-bottom: 2px;
+                if row.is-game : GameRow { item: row; }
+                if !row.is-game : ScriptRow { item: row; }
+            }
+        }
+    }
+    Rectangle {
+        x: parent.width - 1px;
+        width: 1px;
+        background: Theme.border;
+    }
+}
