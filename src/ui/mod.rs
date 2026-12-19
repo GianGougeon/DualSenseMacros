@@ -24,6 +24,8 @@ pub struct Shared {
     pub conn: Connection,
     pub pad: PadState,
     pub fg_exe: String,
+    /// El programa al frente corre como administrador y nosotros no.
+    pub fg_blocked: bool,
 }
 
 impl Default for Shared {
@@ -32,6 +34,7 @@ impl Default for Shared {
             conn: Connection::Disconnected,
             pad: PadState::default(),
             fg_exe: String::new(),
+            fg_blocked: false,
         }
     }
 }
@@ -739,9 +742,9 @@ impl Ctl {
         let g = ui.global::<App>();
         let mut dirty = false;
 
-        let (conn, pad, fg) = {
+        let (conn, pad, fg, blocked) = {
             let s = self.shared.lock().unwrap();
-            (s.conn, s.pad, s.fg_exe.clone())
+            (s.conn, s.pad, s.fg_exe.clone(), s.fg_blocked)
         };
         g.set_conn_ok(conn != Connection::Disconnected);
         g.set_conn_text(ss(match conn {
@@ -750,6 +753,7 @@ impl Ctl {
         }));
         g.set_battery(ss(pad.battery.map(|b| format!("{b}%")).unwrap_or_default()));
         g.set_fg_exe(ss(&fg));
+        g.set_fg_blocked(blocked);
         if fg != self.fg_exe {
             self.fg_exe = fg;
             dirty = true;

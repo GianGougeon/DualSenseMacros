@@ -52,8 +52,13 @@ fn main() -> Result<(), slint::PlatformError> {
     {
         let shared = shared.clone();
         let tx = tx.clone();
-        foreground::spawn(move |exe| {
-            shared.lock().unwrap().fg_exe = exe.clone();
+        foreground::spawn(move |fg| {
+            let exe = fg.exe.clone();
+            {
+                let mut s = shared.lock().unwrap();
+                s.fg_exe = fg.exe;
+                s.fg_blocked = fg.blocked;
+            }
             let _ = tx.send(EngineMsg::Foreground(exe));
         });
     }
