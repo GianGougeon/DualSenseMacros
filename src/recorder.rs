@@ -269,10 +269,6 @@ pub fn hook_finished() -> bool {
     HOOK.lock().unwrap().as_ref().is_some_and(|c| c.finished)
 }
 
-pub fn hook_active() -> bool {
-    HOOK.lock().unwrap().is_some()
-}
-
 /// Cantidad de eventos grabados hasta ahora.
 pub fn hook_event_count() -> usize {
     HOOK.lock().unwrap().as_ref().map_or(0, |c| c.events.len())
