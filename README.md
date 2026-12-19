@@ -4,18 +4,16 @@
 
 **Macros de teclado y ratón disparadas desde tu mando DualSense (PS5) en PC.**
 
-[![CI](https://github.com/GianGougeon/DualSenseMacros/actions/workflows/ci.yml/badge.svg)](https://github.com/GianGougeon/DualSenseMacros/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/GianGougeon/DualSenseMacros?label=descarga&color=3d7eff)](https://github.com/GianGougeon/DualSenseMacros/releases/latest)
 [![Licencia MIT](https://img.shields.io/badge/licencia-MIT-8b5cf6)](LICENSE)
 ![Windows 10/11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?logo=windows&logoColor=white)
 ![Rust](https://img.shields.io/badge/Rust-1.95%2B-CE422B?logo=rust&logoColor=white)
 ![Slint](https://img.shields.io/badge/UI-Slint-2379F4)
 
-[✨ Funciones](#-funciones) ·
-[🚀 Empezar](#-empezar) ·
-[🧠 Cómo funciona](#-cómo-funciona) ·
-[🛠️ Compilar](#️-compilar) ·
-[❓ Preguntas](#-preguntas-frecuentes)
+[Funciones](#funciones) ·
+[Empezar](#empezar) ·
+[Cómo funciona](#como-funciona) ·
+[Compilar](#compilar) ·
+[Preguntas](#preguntas)
 
 </div>
 
@@ -29,100 +27,108 @@ organizan por juego y se activan solos cuando ese juego está al frente.
 > Convive con Steam Input o DS4Windows: el juego sigue viendo el mando como
 > siempre y DualSense Macros solo agrega las teclas.
 
-## ✨ Funciones
+<a name="funciones"></a>
 
-### 🎮 El mando
+## <img src="docs/icons/sparkles.svg" width="26" align="absmiddle"> Funciones
 
-| | |
-| --- | --- |
-| 🔌 **USB y Bluetooth** | Lectura directa por HID, sin drivers extra. |
-| 👆 **Dibujo clicable** | Elegís los botones en un dibujo del mando; lo que apretás en el real se ilumina en vivo. |
-| 💡 **Luz y vibración** | La barra de luz toma el color del juego y destella al disparar; vibra al prender o apagar un bucle. |
-| 🔇 **LED de mute** | Se enciende con las macros en pausa. La barra parpadea en rojo con poca batería. |
-| 🖱️ **Stick como ratón** | Por juego, con velocidad, zona muerta y curva. |
+### <img src="docs/icons/gamepad.svg" width="22" align="absmiddle"> El mando
 
-### ⚡ Disparadores
+| | | |
+| :-: | --- | --- |
+| <img src="docs/icons/plug.svg" width="20" align="absmiddle"> | **USB y Bluetooth** | Lectura directa por HID, sin drivers extra. |
+| <img src="docs/icons/pointer.svg" width="20" align="absmiddle"> | **Dibujo clicable** | Elegís los botones en un dibujo del mando; lo que apretás en el real se ilumina en vivo. |
+| <img src="docs/icons/bulb.svg" width="20" align="absmiddle"> | **Luz y vibración** | La barra de luz toma el color del juego y destella al disparar; vibra al prender o apagar un bucle. |
+| <img src="docs/icons/mic-off.svg" width="20" align="absmiddle"> | **LED de mute** | Se enciende con las macros en pausa. La barra parpadea en rojo con poca batería. |
+| <img src="docs/icons/mouse.svg" width="20" align="absmiddle"> | **Stick como ratón** | Por juego, con velocidad, zona muerta y curva. |
 
-| | |
-| --- | --- |
-| ➕ **Combinación** | `L1 + X`. Si dos coinciden gana la más grande: `L1 + X` no dispara `X`. |
-| ⏱️ **Mantener / toque corto** | Un mismo botón hace una cosa al tocarlo y otra al mantenerlo. |
-| ✌️ **Doble toque / al soltar** | Para combos rápidos o acciones al levantar el dedo. |
-| 🕹️ **Stick y gatillos** | Stick hacia una de 8 direcciones, o gatillo pasando un umbral. |
-| 👋 **Touchpad** | Deslizar en 4 direcciones, tocar o hacer clic de cada lado. |
+### <img src="docs/icons/zap.svg" width="22" align="absmiddle"> Disparadores
 
-### 🧩 Pasos de una macro
+| | | |
+| :-: | --- | --- |
+| <img src="docs/icons/plus.svg" width="20" align="absmiddle"> | **Combinación** | `L1 + X`. Si dos coinciden gana la más grande: `L1 + X` no dispara `X`. |
+| <img src="docs/icons/timer.svg" width="20" align="absmiddle"> | **Mantener / toque corto** | Un mismo botón hace una cosa al tocarlo y otra al mantenerlo. |
+| <img src="docs/icons/double.svg" width="20" align="absmiddle"> | **Doble toque / al soltar** | Para combos rápidos o acciones al levantar el dedo. |
+| <img src="docs/icons/joystick.svg" width="20" align="absmiddle"> | **Stick y gatillos** | Stick hacia una de 8 direcciones, o gatillo pasando un umbral. |
+| <img src="docs/icons/swipe.svg" width="20" align="absmiddle"> | **Touchpad** | Deslizar en 4 direcciones, tocar o hacer clic de cada lado. |
 
-| | |
-| --- | --- |
-| ⌨️ **Teclas** | Pulsar, bajar o subir, incluidas las multimedia (volumen, play/pausa…). |
-| 🖱️ **Ratón** | Clic, mover y rueda. |
-| 📝 **Escribir texto** | Con tildes y ñ, a la velocidad que elijas. |
-| 🔁 **Repetir** | Los N pasos anteriores, las veces que quieras. |
-| 🎲 **Variación aleatoria** | ± milisegundos por paso para que no sea siempre idéntico. |
-| 📋 **Plantillas** | Turbo, mantener tecla, spam on/off y escribir un mensaje. |
-| ⏺️ **Grabación** | Del mando (con tiempos reales), del teclado y ratón, o captura de una tecla. |
+### <img src="docs/icons/layers.svg" width="22" align="absmiddle"> Pasos de una macro
+
+| | | |
+| :-: | --- | --- |
+| <img src="docs/icons/keyboard.svg" width="20" align="absmiddle"> | **Teclas** | Pulsar, bajar o subir, incluidas las multimedia (volumen, play/pausa…). |
+| <img src="docs/icons/mouse.svg" width="20" align="absmiddle"> | **Ratón** | Clic, mover y rueda. |
+| <img src="docs/icons/type.svg" width="20" align="absmiddle"> | **Escribir texto** | Con tildes y ñ, a la velocidad que elijas. |
+| <img src="docs/icons/repeat.svg" width="20" align="absmiddle"> | **Repetir** | Los N pasos anteriores, las veces que quieras. |
+| <img src="docs/icons/shuffle.svg" width="20" align="absmiddle"> | **Variación aleatoria** | ± milisegundos por paso para que no sea siempre idéntico. |
+| <img src="docs/icons/clipboard.svg" width="20" align="absmiddle"> | **Plantillas** | Turbo, mantener tecla, spam on/off y escribir un mensaje. |
+| <img src="docs/icons/record.svg" width="20" align="absmiddle"> | **Grabación** | Del mando (con tiempos reales), del teclado y ratón, o captura de una tecla. |
 
 Cada macro corre **una vez**, **mientras mantenés** o en **bucle on/off**, con la
 opción de cortar al soltar sin dejar teclas trabadas.
 
-### 🛡️ Seguridad y comodidad
+### <img src="docs/icons/shield.svg" width="22" align="absmiddle"> Seguridad y comodidad
 
-| | |
-| --- | --- |
-| 🛑 **Parada de emergencia** | Mantener PS un segundo corta todas las macros. |
-| 🧪 **Modo simulación** | No manda nada y muestra en el registro qué habría hecho. |
-| ⚠️ **Avisos** | Si el juego corre como administrador o si dos scripts usan el mismo disparador. |
-| ↩️ **Deshacer** | Al borrar aparece "Deshacer" por un minuto; lo borrado queda 7 días en la papelera. |
-| 📌 **Bandeja del sistema** | Cerrar la ventana la deja funcionando junto al reloj; una sola instancia. |
-| 🪟 **Inicio con Windows** | Opcional, arrancando minimizada. |
+| | | |
+| :-: | --- | --- |
+| <img src="docs/icons/stop.svg" width="20" align="absmiddle"> | **Parada de emergencia** | Mantener PS un segundo corta todas las macros. |
+| <img src="docs/icons/flask.svg" width="20" align="absmiddle"> | **Modo simulación** | No manda nada y muestra en el registro qué habría hecho. |
+| <img src="docs/icons/alert.svg" width="20" align="absmiddle"> | **Avisos** | Si el juego corre como administrador o si dos scripts usan el mismo disparador. |
+| <img src="docs/icons/undo.svg" width="20" align="absmiddle"> | **Deshacer** | Al borrar aparece "Deshacer" por un minuto; lo borrado queda 7 días en la papelera. |
+| <img src="docs/icons/pin.svg" width="20" align="absmiddle"> | **Bandeja del sistema** | Cerrar la ventana la deja funcionando junto al reloj; una sola instancia. |
+| <img src="docs/icons/power.svg" width="20" align="absmiddle"> | **Inicio con Windows** | Opcional, arrancando minimizada. |
 
-## 🚀 Empezar
+<a name="empezar"></a>
+
+## <img src="docs/icons/rocket.svg" width="26" align="absmiddle"> Empezar
 
 1. Descargá `dualsense-macros.exe` desde
    [Releases](https://github.com/GianGougeon/DualSenseMacros/releases/latest)
-   o [compilalo](#️-compilar).
+   o [compilalo](#compilar).
 2. Conectá el DualSense por USB o Bluetooth y abrí la app.
 3. Creá un juego, tocá **Detectar** con el juego al frente para tomar su `.exe`.
 4. Agregá un script: elegí el disparador en el dibujo del mando y armá los pasos.
-5. Activá el script con su interruptor. ¡Listo! 🎉
+5. Activá el script con su interruptor y listo.
 
 > [!IMPORTANT]
 > Si el juego corre como administrador, Windows bloquea las teclas de una app sin
 > privilegios. Abrí DualSense Macros con **clic derecho → Ejecutar como
 > administrador** (la app te avisa cuando pasa).
 
-## 🧠 Cómo funciona
+<a name="como-funciona"></a>
+
+## <img src="docs/icons/flow.svg" width="26" align="absmiddle"> Cómo funciona
 
 ```mermaid
 flowchart LR
-    A[🎮 DualSense] -- USB / Bluetooth --> B[Lectura HID]
+    A[DualSense] -- USB / Bluetooth --> B[Lectura HID]
     B --> C{¿Coincide un<br/>disparador?}
     C -- sí --> D[Ejecuta los pasos<br/>con sus tiempos]
-    D --> E[⌨️ Teclado y 🖱️ ratón<br/>vía SendInput]
-    E --> F[🕹️ Juego]
-    G[🪟 .exe al frente] --> C
+    D --> E[Teclado y ratón<br/>vía SendInput]
+    E --> F[Juego]
+    G[.exe al frente] --> C
     D -. luz y vibración .-> A
 ```
 
-### 📁 Dónde se guarda todo
+### <img src="docs/icons/folder.svg" width="22" align="absmiddle"> Dónde se guarda todo
 
 La app usa la carpeta **Documentos** de cada usuario y la crea sola la primera vez.
 Se guarda apenas cambiás algo; no hay botón de guardar.
 
 ```text
 Documentos\DualSense Macros\
-├── config.json          ⚙️ ajustes generales
-├── GTA 6\               🎮 cada juego es una carpeta
+├── config.json          ajustes generales
+├── GTA 6\               cada juego es una carpeta
 │   ├── juego.json       cuándo se activa, .exe, color de la barra, stick como ratón
-│   └── L1 + R3.json     📜 cada script es un archivo
-└── .papelera\           🗑️ lo borrado, 7 días
+│   └── L1 + R3.json     cada script es un archivo
+└── .papelera\           lo borrado, 7 días
 ```
 
 Para compartir tus macros, copiá la carpeta del juego en la de otra persona y
 tocá recargar en la app.
 
-## 🛠️ Compilar
+<a name="compilar"></a>
+
+## <img src="docs/icons/wrench.svg" width="26" align="absmiddle"> Compilar
 
 **Requisitos:** Windows 10 u 11 y [Rust](https://rustup.rs) estable 1.95 o más nuevo.
 
@@ -140,7 +146,7 @@ cargo test
 ```
 
 <details>
-<summary>🗂️ Estructura del código</summary>
+<summary><b>Estructura del código</b></summary>
 
 | Ruta | Qué hace |
 | --- | --- |
@@ -159,7 +165,9 @@ cargo test
 
 </details>
 
-## ❓ Preguntas frecuentes
+<a name="preguntas"></a>
+
+## <img src="docs/icons/help.svg" width="26" align="absmiddle"> Preguntas frecuentes
 
 <details>
 <summary><b>¿El juego también recibe el botón que dispara la macro?</b></summary>
@@ -194,7 +202,7 @@ reglas. Usala bajo tu responsabilidad.
 
 </details>
 
-## 📄 Licencia
+## <img src="docs/icons/scale.svg" width="26" align="absmiddle"> Licencia
 
 [MIT](LICENSE). La interfaz está hecha con [Slint](https://slint.dev), bajo su
 licencia Royalty-free.
