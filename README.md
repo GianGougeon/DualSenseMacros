@@ -1,60 +1,133 @@
-# DualSense Macros
+<div align="center">
 
 ![DualSense Macros: macros de teclado y ratón disparadas desde tu mando DualSense en PC](docs/banner.png)
 
-Macros de teclado y ratón disparadas desde un mando **DualSense (PS5)** en PC.
-Elegís una combinación de botones, un stick o un gatillo, y la app manda una
-secuencia de teclas con tiempos exactos. Los scripts se organizan por juego y
-se activan solos cuando ese juego está en primer plano.
+**Macros de teclado y ratón disparadas desde tu mando DualSense (PS5) en PC.**
 
-![Editor de un script](docs/editor.png)
+[![CI](https://github.com/GianGougeon/DualSenseMacros/actions/workflows/ci.yml/badge.svg)](https://github.com/GianGougeon/DualSenseMacros/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/GianGougeon/DualSenseMacros?label=descarga&color=3d7eff)](https://github.com/GianGougeon/DualSenseMacros/releases/latest)
+[![Licencia MIT](https://img.shields.io/badge/licencia-MIT-8b5cf6)](LICENSE)
+![Windows 10/11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?logo=windows&logoColor=white)
+![Rust](https://img.shields.io/badge/Rust-1.95%2B-CE422B?logo=rust&logoColor=white)
+![Slint](https://img.shields.io/badge/UI-Slint-2379F4)
 
-## Funciones
+[✨ Funciones](#-funciones) ·
+[🚀 Empezar](#-empezar) ·
+[🧠 Cómo funciona](#-cómo-funciona) ·
+[🛠️ Compilar](#️-compilar) ·
+[❓ Preguntas](#-preguntas-frecuentes)
 
-- **Lectura directa del mando** por USB y Bluetooth (HID), sin drivers extra.
-  Convive con Steam o DS4Windows: el juego sigue viendo el mando normalmente.
-- **Dibujo del mando clicable** para elegir botones; lo que apretás en el mando
-  real se ilumina en vivo.
-- **Disparadores**: combinación de botones, mantener N ms, toque corto, doble
-  toque, al soltar, stick hacia una de 8 direcciones, gatillo pasando un umbral,
-  o gestos del touchpad (deslizar, tocar o hacer clic de cada lado).
-  Si dos combinaciones coinciden gana la más grande (`L1 + X` no dispara `X`), y
-  un mismo botón puede hacer una cosa al tocarlo y otra al mantenerlo.
-- **Pasos**: tecla (pulsar, bajar, subir, incluidas las multimedia), clic, mover
-  el ratón, rueda, espera, escribir un texto o repetir los pasos anteriores N
-  veces. Cada paso tiene su retardo en milisegundos y una variación aleatoria
-  opcional (±) para que no sea siempre idéntico.
-- **Plantillas** listas: turbo, mantener tecla, spam on/off y escribir un mensaje.
-- **Stick como ratón** por juego, con velocidad, zona muerta y curva.
-- **Grabación**: del mando (con los tiempos reales, después asignás teclas),
-  del teclado y ratón (termina con F12), o captura de una sola tecla.
-- **Modos de ejecución**: una vez, repetir mientras se mantiene, o bucle
-  on/off; opción de cortar al soltar sin dejar teclas trabadas.
-- **Juegos**: cada juego es una carpeta en `Documentos\DualSense Macros\` con
-  un `.json` por script. Se activa siempre, solo con su `.exe` al frente, o nunca.
-- **Luz y vibración**: la barra de luz toma el color del juego activo y destella
-  al disparar; el mando vibra al encender o apagar un bucle; el LED de mute se
-  enciende con las macros en pausa y la barra parpadea en rojo con poca batería.
-- **Seguridad**: mantener PS un segundo corta todas las macros; modo simulación
-  con registro de cada acción; aviso si el juego corre como administrador o si
-  dos scripts usan el mismo disparador.
-- **Deshacer**: al borrar un juego o un script aparece una barra con "Deshacer"
-  durante un minuto; lo borrado queda además 7 días en `.papelera`.
-- **Bandeja del sistema**: cerrar la ventana la deja funcionando junto al reloj,
-  una sola instancia, e inicio opcional con Windows (minimizada).
+</div>
 
-![Pantalla de inicio](docs/inicio.png)
+---
 
-## Requisitos
+Elegís una combinación de botones, un stick, un gatillo o un gesto del touchpad,
+y la app manda una secuencia de teclas y ratón con tiempos exactos. Los scripts se
+organizan por juego y se activan solos cuando ese juego está al frente.
 
-- Windows 10 u 11.
-- [Rust](https://rustup.rs) estable (1.95 o más nuevo).
+> [!TIP]
+> Convive con Steam Input o DS4Windows: el juego sigue viendo el mando como
+> siempre y DualSense Macros solo agrega las teclas.
 
-## Compilar y ejecutar
+## ✨ Funciones
 
-Doble clic en `compilar.bat`: compila y deja el ejecutable en
-`dist\DualSense Macros.exe`. Si algún juego corre como administrador, abrilo con
-clic derecho > Ejecutar como administrador.
+### 🎮 El mando
+
+| | |
+| --- | --- |
+| 🔌 **USB y Bluetooth** | Lectura directa por HID, sin drivers extra. |
+| 👆 **Dibujo clicable** | Elegís los botones en un dibujo del mando; lo que apretás en el real se ilumina en vivo. |
+| 💡 **Luz y vibración** | La barra de luz toma el color del juego y destella al disparar; vibra al prender o apagar un bucle. |
+| 🔇 **LED de mute** | Se enciende con las macros en pausa. La barra parpadea en rojo con poca batería. |
+| 🖱️ **Stick como ratón** | Por juego, con velocidad, zona muerta y curva. |
+
+### ⚡ Disparadores
+
+| | |
+| --- | --- |
+| ➕ **Combinación** | `L1 + X`. Si dos coinciden gana la más grande: `L1 + X` no dispara `X`. |
+| ⏱️ **Mantener / toque corto** | Un mismo botón hace una cosa al tocarlo y otra al mantenerlo. |
+| ✌️ **Doble toque / al soltar** | Para combos rápidos o acciones al levantar el dedo. |
+| 🕹️ **Stick y gatillos** | Stick hacia una de 8 direcciones, o gatillo pasando un umbral. |
+| 👋 **Touchpad** | Deslizar en 4 direcciones, tocar o hacer clic de cada lado. |
+
+### 🧩 Pasos de una macro
+
+| | |
+| --- | --- |
+| ⌨️ **Teclas** | Pulsar, bajar o subir, incluidas las multimedia (volumen, play/pausa…). |
+| 🖱️ **Ratón** | Clic, mover y rueda. |
+| 📝 **Escribir texto** | Con tildes y ñ, a la velocidad que elijas. |
+| 🔁 **Repetir** | Los N pasos anteriores, las veces que quieras. |
+| 🎲 **Variación aleatoria** | ± milisegundos por paso para que no sea siempre idéntico. |
+| 📋 **Plantillas** | Turbo, mantener tecla, spam on/off y escribir un mensaje. |
+| ⏺️ **Grabación** | Del mando (con tiempos reales), del teclado y ratón, o captura de una tecla. |
+
+Cada macro corre **una vez**, **mientras mantenés** o en **bucle on/off**, con la
+opción de cortar al soltar sin dejar teclas trabadas.
+
+### 🛡️ Seguridad y comodidad
+
+| | |
+| --- | --- |
+| 🛑 **Parada de emergencia** | Mantener PS un segundo corta todas las macros. |
+| 🧪 **Modo simulación** | No manda nada y muestra en el registro qué habría hecho. |
+| ⚠️ **Avisos** | Si el juego corre como administrador o si dos scripts usan el mismo disparador. |
+| ↩️ **Deshacer** | Al borrar aparece "Deshacer" por un minuto; lo borrado queda 7 días en la papelera. |
+| 📌 **Bandeja del sistema** | Cerrar la ventana la deja funcionando junto al reloj; una sola instancia. |
+| 🪟 **Inicio con Windows** | Opcional, arrancando minimizada. |
+
+## 🚀 Empezar
+
+1. Descargá `dualsense-macros.exe` desde
+   [Releases](https://github.com/GianGougeon/DualSenseMacros/releases/latest)
+   o [compilalo](#️-compilar).
+2. Conectá el DualSense por USB o Bluetooth y abrí la app.
+3. Creá un juego, tocá **Detectar** con el juego al frente para tomar su `.exe`.
+4. Agregá un script: elegí el disparador en el dibujo del mando y armá los pasos.
+5. Activá el script con su interruptor. ¡Listo! 🎉
+
+> [!IMPORTANT]
+> Si el juego corre como administrador, Windows bloquea las teclas de una app sin
+> privilegios. Abrí DualSense Macros con **clic derecho → Ejecutar como
+> administrador** (la app te avisa cuando pasa).
+
+## 🧠 Cómo funciona
+
+```mermaid
+flowchart LR
+    A[🎮 DualSense] -- USB / Bluetooth --> B[Lectura HID]
+    B --> C{¿Coincide un<br/>disparador?}
+    C -- sí --> D[Ejecuta los pasos<br/>con sus tiempos]
+    D --> E[⌨️ Teclado y 🖱️ ratón<br/>vía SendInput]
+    E --> F[🕹️ Juego]
+    G[🪟 .exe al frente] --> C
+    D -. luz y vibración .-> A
+```
+
+### 📁 Dónde se guarda todo
+
+La app usa la carpeta **Documentos** de cada usuario y la crea sola la primera vez.
+Se guarda apenas cambiás algo; no hay botón de guardar.
+
+```text
+Documentos\DualSense Macros\
+├── config.json          ⚙️ ajustes generales
+├── GTA 6\               🎮 cada juego es una carpeta
+│   ├── juego.json       cuándo se activa, .exe, color de la barra, stick como ratón
+│   └── L1 + R3.json     📜 cada script es un archivo
+└── .papelera\           🗑️ lo borrado, 7 días
+```
+
+Para compartir tus macros, copiá la carpeta del juego en la de otra persona y
+tocá recargar en la app.
+
+## 🛠️ Compilar
+
+**Requisitos:** Windows 10 u 11 y [Rust](https://rustup.rs) estable 1.95 o más nuevo.
+
+Doble clic en **`compilar.bat`**: compila en modo release y deja el ejecutable en
+`dist\DualSense Macros.exe`.
 
 Para desarrollo:
 
@@ -62,41 +135,72 @@ Para desarrollo:
 cargo run --release
 ```
 
-Para correr los tests:
-
 ```powershell
 cargo test
 ```
 
-## Estructura
+<details>
+<summary>🗂️ Estructura del código</summary>
 
 | Ruta | Qué hace |
 | --- | --- |
-| `src/hid.rs` | Lectura del DualSense (USB y Bluetooth) |
-| `src/pad.rs` | Estado del mando: botones, sticks, gatillos |
+| `src/hid.rs` | Lectura del DualSense (USB y Bluetooth) y reporte de salida (luz, vibración) |
+| `src/pad.rs` | Estado del mando: botones, sticks, gatillos, touchpad |
 | `src/keys.rs` | Tabla de teclas (nombre ↔ código virtual) |
 | `src/output.rs` | Envío de teclado y ratón con `SendInput` |
-| `src/script.rs` | Modelo de scripts y guardado por juego |
+| `src/script.rs` | Modelo de scripts, guardado por juego y papelera |
 | `src/engine.rs` | Evalúa disparadores y ejecuta secuencias |
-| `src/feedback.rs` | Luz y vibración del mando como respuesta |
+| `src/feedback.rs` | Decide la luz y la vibración del mando |
 | `src/foreground.rs` | Detecta el `.exe` en primer plano |
 | `src/tray.rs` | Ícono de la bandeja, instancia única e inicio con Windows |
 | `src/recorder.rs` | Grabación del mando y del teclado/ratón |
 | `src/ui/mod.rs` | Conecta la interfaz con el motor |
-| `ui/*.slint` | Interfaz (Slint) |
+| `ui/*.slint` | Interfaz (Slint, estilo Fluent oscuro) |
 
-## Notas
+</details>
 
-- Si un juego corre como administrador, Windows bloquea las teclas enviadas por
-  una app sin privilegios: en ese caso abrí DualSense Macros como administrador.
-- En juegos online con anti-trampas usar macros puede ir contra sus reglas. Usala
-  bajo tu responsabilidad.
+## ❓ Preguntas frecuentes
 
-## Licencia
+<details>
+<summary><b>¿El juego también recibe el botón que dispara la macro?</b></summary>
 
-[MIT](LICENSE).
+Sí. La app lee el mando en paralelo y no lo oculta, así que el juego sigue
+recibiendo todos los botones. Elegí disparadores que no molesten en el juego
+(por ejemplo combinaciones con L1 o gestos del touchpad).
 
-La interfaz está hecha con [Slint](https://slint.dev), bajo su licencia
-Royalty-free.
+</details>
+
+<details>
+<summary><b>Una tecla quedó apretada / una macro no para</b></summary>
+
+Mantené **PS** un segundo (parada de emergencia) o tocá **Detener todo**. Al
+cortar una macro siempre se sueltan las teclas que tenía presionadas.
+
+</details>
+
+<details>
+<summary><b>¿Puedo probar una macro sin que mande teclas?</b></summary>
+
+Sí: prendé **Simular** en la barra superior y abrí el **Registro** para ver cada
+acción con su tiempo.
+
+</details>
+
+<details>
+<summary><b>¿Sirve con juegos online?</b></summary>
+
+Técnicamente sí, pero en juegos con anti-trampas usar macros puede ir contra sus
+reglas. Usala bajo tu responsabilidad.
+
+</details>
+
+## 📄 Licencia
+
+[MIT](LICENSE). La interfaz está hecha con [Slint](https://slint.dev), bajo su
+licencia Royalty-free.
+
+<div align="center">
 
 [![Made with Slint](https://raw.githubusercontent.com/slint-ui/slint/master/logo/MadeWithSlint-logo-dark.svg)](https://slint.dev)
+
+</div>
