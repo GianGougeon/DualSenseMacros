@@ -151,10 +151,6 @@ fn label_for(b: Button) -> &'static str {
         Button::L2 => "L2",
         Button::R2 => "R2",
         Button::Ps => "PS",
-        Button::Up => "▲",
-        Button::Down => "▼",
-        Button::Left => "◀",
-        Button::Right => "▶",
         _ => "",
     }
 }
@@ -223,6 +219,23 @@ pub fn draw_pad(ui: &mut Ui, pad: &PadState, selected: &[Button], max_width: f32
                     symbol(&painter, &v, *b, c);
                 }
             }
+        }
+        if let Some(dir) = match b {
+            Button::Up => Some(vec2(0.0, -1.0)),
+            Button::Down => Some(vec2(0.0, 1.0)),
+            Button::Left => Some(vec2(-1.0, 0.0)),
+            Button::Right => Some(vec2(1.0, 0.0)),
+            _ => None,
+        } {
+            // Flecha de la cruceta.
+            let c = zone_rect(&v, z).center();
+            let r = v.s(11.0);
+            let side = vec2(-dir.y, dir.x);
+            painter.add(Shape::convex_polygon(
+                vec![c + dir * r, c - dir * r * 0.6 + side * r, c - dir * r * 0.6 - side * r],
+                Color32::from_gray(235),
+                Stroke::NONE,
+            ));
         }
         let text = label_for(*b);
         if !text.is_empty() {
