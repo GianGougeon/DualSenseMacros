@@ -1,8 +1,8 @@
 // Dialogos modales, selector de teclas y avisos flotantes.
 
-import { LineEdit, Switch } from "std-widgets.slint";
-import { App, Theme, SettingRow } from "state.slint";
-import { ActionButton, Card, Icon, PulseDot } from "widgets.slint";
+import { LineEdit, ListView, Switch } from "std-widgets.slint";
+import { App, Theme, SettingRow, LogRow } from "state.slint";
+import { ActionButton, Card, Icon, IconButton, PulseDot } from "widgets.slint";
 import { Controller } from "controller.slint";
 
 component Backdrop inherits Rectangle {
@@ -297,6 +297,79 @@ export component KeyPicker inherits Rectangle {
                     height: root.ch - 6px;
                     text: k;
                     clicked => { App.picker-key(i); }
+                }
+            }
+        }
+    }
+}
+
+// Panel lateral con el registro de ejecuciones (entra deslizandose desde la derecha).
+export component LogPanel inherits Rectangle {
+    in property <bool> open: App.log-open;
+    width: 400px;
+    background: Theme.sidebar;
+    border-width: 1px;
+    border-color: Theme.border;
+    drop-shadow-blur: 24px;
+    drop-shadow-color: #00000070;
+    VerticalLayout {
+        padding: 16px;
+        spacing: 10px;
+        HorizontalLayout {
+            spacing: 8px;
+            Icon { text: "\u{E81C}"; font-size: 16px; color: Theme.accent.brighter(0.3); }
+            Text {
+                text: "Registro";
+                font-size: 15px;
+                font-weight: 700;
+                color: Theme.text;
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+            IconButton { icon: "\u{E74D}"; hint: "Borrar registro"; clicked => { App.clear-log(); } }
+            IconButton { icon: "\u{E711}"; hint: "Cerrar"; clicked => { App.toggle-log(); } }
+        }
+        if App.simulate : Rectangle {
+            height: 30px;
+            border-radius: 7px;
+            background: #3a2d12;
+            Text {
+                text: "Modo simulacion: no se manda nada al sistema";
+                font-size: 12px;
+                color: Theme.pressed;
+            }
+        }
+        if App.log.length == 0 : Text {
+            text: "Todavia no se ejecuto ninguna macro.";
+            font-size: 12px;
+            color: Theme.text-faint;
+        }
+        ListView {
+            vertical-stretch: 1;
+            for line in App.log : HorizontalLayout {
+                padding-top: 4px;
+                padding-bottom: 4px;
+                spacing: 8px;
+                Text {
+                    text: line.time;
+                    font-size: 11px;
+                    color: Theme.text-faint;
+                    width: 78px;
+                }
+                Text {
+                    text: line.script;
+                    font-size: 11px;
+                    font-weight: 600;
+                    color: Theme.accent.brighter(0.4);
+                    width: 96px;
+                    overflow: elide;
+                }
+                Text {
+                    text: line.text;
+                    font-size: 11px;
+                    color: Theme.text-dim;
+                    horizontal-stretch: 1;
+                    wrap: word-wrap;
                 }
             }
         }

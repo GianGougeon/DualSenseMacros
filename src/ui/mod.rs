@@ -67,7 +67,7 @@ struct Mapping {
 enum Dialog {
     None,
     Confirm(Delete),
-    Countdown(Instant, Vec<Step>),
+    Countdown(Instant, String, Vec<Step>),
     Testing(RunFlags),
     RecKb(usize, usize),
     RecPad(usize, usize),
@@ -127,6 +127,8 @@ struct Ctl {
     toast: Option<(String, bool, Instant)>,
     running: HashSet<String>,
     estops_seen: u64,
+    log_seen: u64,
+    log_open: bool,
     fg_exe: String,
     /// Texto inicial para el campo del dialogo (se aplica una vez).
     dialog_input: Option<String>,
@@ -137,11 +139,13 @@ struct Ctl {
     selected_buttons: Rc<VecModel<bool>>,
     mapping: Rc<VecModel<MapRow>>,
     settings: Rc<VecModel<SettingRow>>,
+    log: Rc<VecModel<LogRow>>,
 }
 
 fn engine_settings(c: &crate::script::AppConfig) -> engine::EngineSettings {
     engine::EngineSettings {
         estop: c.estop_enabled,
+        simulate: c.simulate,
     }
 }
 
@@ -339,6 +343,27 @@ impl Ctl {
         let _ = self
             .tx
             .send(EngineMsg::Settings(engine_settings(&self.lib.config)));
+    }
+
+    /// Copia el registro del motor a la lista (lo mas nuevo arriba).
+    fn refresh_log(&mut self) {
+        let Ok(st) = self.status.lock() else { return };
+        if st.log_seq == self.log_seen {
+            return;
+        }
+        self.log_seen = st.log_seq;
+        let rows: Vec<LogRow> = st
+            .log
+            .iter()
+            .rev()
+            .map(|l| LogRow {
+                time: ss(&l.time),
+                script: ss(&l.script),
+                text: ss(&l.text),
+            })
+            .collect();
+        drop(st);
+        self.log.set_vec(rows);
     }
 
     fn setting_rows(&self) -> Vec<SettingRow> {
@@ -540,6 +565,8 @@ impl Ctl {
         sync_vec(&self.tree, rows);
 
         g.set_macros_enabled(self.lib.config.macros_enabled);
+        g.set_simulate(self.lib.config.simulate);
+        g.set_log_open(self.log_open);
         g.set_stop_key_name(ss(self.lib.config.stop_record_key.name()));
         g.set_opt_mouse(self.opt_mouse);
         g.set_opt_moves(self.opt_moves);
@@ -661,7 +688,7 @@ impl Ctl {
                     self.lib.games.get(*gi).and_then(|g| g.scripts.get(*si)).map_or("", |s| s.name.as_str())
                 ),
             ),
-            Dialog::Countdown(t, _) => (
+            Dialog::Countdown(t, _, _) => (
                 "Probar script".into(),
                 format!(
                     "Cambia a la ventana donde quieras probar. Empieza en {:.1} s.",
@@ -787,6 +814,9 @@ impl Ctl {
             .lock()
             .map(|s| (s.running.clone(), s.estops))
             .unwrap_or_default();
+        if self.log_open {
+            self.refresh_log();
+        }
         if estops != self.estops_seen {
             self.estops_seen = estops;
             self.toast("Parada de emergencia: se cortaron todas las macros", true);
@@ -823,9 +853,14 @@ impl Ctl {
 
         // Dialogos con tiempo.
         match &self.dialog {
-            Dialog::Countdown(t, steps) => {
+            Dialog::Countdown(t, name, steps) => {
                 if t.elapsed() >= Duration::from_secs(3) {
-                    let flags = engine::spawn_run(steps.clone(), false);
+                    let ctx = engine::RunCtx {
+                        name: format!("{name} (prueba)"),
+                        status: Some(self.status.clone()),
+                        simulate: self.lib.config.simulate,
+                    };
+                    let flags = engine::spawn_run(steps.clone(), false, ctx);
                     self.dialog = Dialog::Testing(flags);
                 }
                 dirty = true;
@@ -925,6 +960,8 @@ pub fn run(
         toast: None,
         running: HashSet::new(),
         estops_seen: 0,
+        log_seen: u64::MAX,
+        log_open: false,
         fg_exe: String::new(),
         dialog_input: None,
         tree: Rc::new(VecModel::default()),
@@ -933,6 +970,7 @@ pub fn run(
         selected_buttons: Rc::new(VecModel::from(vec![false; Button::ALL.len()])),
         mapping: Rc::new(VecModel::default()),
         settings: Rc::new(VecModel::default()),
+        log: Rc::new(VecModel::default()),
     }));
 
     {
@@ -944,6 +982,7 @@ pub fn run(
         g.set_sel_buttons(ModelRc::from(c.selected_buttons.clone()));
         g.set_mapping(ModelRc::from(c.mapping.clone()));
         g.set_settings(ModelRc::from(c.settings.clone()));
+        g.set_log(ModelRc::from(c.log.clone()));
         let keys: Vec<SharedString> = Key::all().iter().map(|k| ss(k.name())).collect();
         g.set_key_names(ModelRc::from(Rc::new(VecModel::from(keys))));
         let mice: Vec<SharedString> = MouseButton::ALL.iter().map(|b| ss(b.label())).collect();
@@ -970,6 +1009,34 @@ pub fn run(
     });
     on!(ui, ctl, on_set_setting, |c, id, on| {
         c.set_setting(id.as_str(), on);
+    });
+    on!(ui, ctl, on_toggle_simulate, |c, on| {
+        c.lib.config.simulate = on;
+        let r = c.lib.save_config();
+        c.report(r);
+        c.sync_settings();
+        c.toast(
+            if on {
+                "Modo simulacion: las macros no mandan teclas, solo se anotan en el registro"
+            } else {
+                "Modo simulacion apagado"
+            },
+            false,
+        );
+    });
+    on!(ui, ctl, on_toggle_log, |c| {
+        c.log_open = !c.log_open;
+        c.log_seen = u64::MAX;
+        if c.log_open {
+            c.refresh_log();
+        }
+    });
+    on!(ui, ctl, on_clear_log, |c| {
+        if let Ok(mut st) = c.status.lock() {
+            st.log.clear();
+            st.log_seq += 1;
+        }
+        c.refresh_log();
     });
     on!(ui, ctl, on_stop_all, |c| {
         let _ = c.tx.send(EngineMsg::StopAll);
@@ -1333,11 +1400,12 @@ pub fn run(
     });
     on!(ui, ctl, on_test_run, |c| {
         if let Some((gi, si)) = c.cur() {
-            let steps = c.lib.games[gi].scripts[si].steps.clone();
+            let s = &c.lib.games[gi].scripts[si];
+            let (name, steps) = (s.name.clone(), s.steps.clone());
             if steps.is_empty() {
                 c.toast("El script no tiene pasos", true);
             } else {
-                c.dialog = Dialog::Countdown(Instant::now(), steps);
+                c.dialog = Dialog::Countdown(Instant::now(), name, steps);
             }
         }
     });

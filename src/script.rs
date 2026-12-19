@@ -186,6 +186,8 @@ pub struct AppConfig {
     pub stop_record_key: Key,
     /// Mantener PS un segundo corta todas las macros.
     pub estop_enabled: bool,
+    /// Modo simulacion: no manda teclas, solo las anota en el registro.
+    pub simulate: bool,
 }
 
 impl Default for AppConfig {
@@ -194,6 +196,7 @@ impl Default for AppConfig {
             macros_enabled: true,
             stop_record_key: Key(0x7B), // F12
             estop_enabled: true,
+            simulate: false,
         }
     }
 }

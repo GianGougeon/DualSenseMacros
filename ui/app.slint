@@ -1,13 +1,13 @@
 // Ventana principal de DualSense Macros.
 
 import { Switch } from "std-widgets.slint";
-import { App, Theme, TreeRow, StepRow, MapRow, SettingRow } from "state.slint";
+import { App, Theme, TreeRow, StepRow, MapRow, SettingRow, LogRow } from "state.slint";
 import { ActionButton, Icon, IconButton, PulseDot } from "widgets.slint";
 import { Sidebar } from "sidebar.slint";
 import { Editor } from "editor.slint";
-import { Dialogs, KeyPicker, Toast } from "dialogs.slint";
+import { Dialogs, KeyPicker, LogPanel, Toast } from "dialogs.slint";
 
-export { App, Theme, TreeRow, StepRow, MapRow, SettingRow }
+export { App, Theme, TreeRow, StepRow, MapRow, SettingRow, LogRow }
 
 component Pill inherits Rectangle {
     height: 30px;
@@ -113,9 +113,22 @@ component TopBar inherits Rectangle {
         }
         ActionButton {
             y: (parent.height - self.height) / 2;
+            icon: "\u{E890}";
+            text: "Simular";
+            active: App.simulate;
+            clicked => { App.toggle-simulate(!App.simulate); }
+        }
+        ActionButton {
+            y: (parent.height - self.height) / 2;
             icon: "\u{E71A}";
             text: "Detener todo";
             clicked => { App.stop-all(); }
+        }
+        IconButton {
+            y: (parent.height - self.height) / 2;
+            icon: "\u{E81C}";
+            hint: "Registro de ejecuciones";
+            clicked => { App.toggle-log(); }
         }
         IconButton {
             y: (parent.height - self.height) / 2;
@@ -164,6 +177,12 @@ export component AppWindow inherits Window {
                 horizontal-stretch: 1;
             }
         }
+    }
+    LogPanel {
+        y: 56px;
+        height: parent.height - 56px;
+        x: App.log-open ? parent.width - self.width : parent.width + 30px;
+        animate x { duration: 260ms; easing: ease-out; }
     }
     Dialogs {
         width: 100%;

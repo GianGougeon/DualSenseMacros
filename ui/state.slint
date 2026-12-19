@@ -32,6 +32,13 @@ export struct MapRow {
     target: string,
 }
 
+// Una linea del registro de ejecuciones.
+export struct LogRow {
+    time: string,
+    script: string,
+    text: string,
+}
+
 // Una opcion de Ajustes (interruptor con descripcion).
 export struct SettingRow {
     id: string,
@@ -71,6 +78,14 @@ export global App {
 
     // Ajustes
     in property <[SettingRow]> settings;
+    in property <bool> simulate;
+
+    // Registro
+    in property <bool> log-open;
+    in property <[LogRow]> log;
+    callback toggle-simulate(bool);
+    callback toggle-log();
+    callback clear-log();
 
     // Lista
     in property <[TreeRow]> tree;

@@ -4,7 +4,7 @@ use crate::keys::Key;
 use crate::output::{self, MouseButton};
 use crate::pad::{Button, Buttons, PadState};
 use crate::script::{Action, GameMode, RunMode, Script, Step, TriggerKind};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
@@ -302,11 +302,144 @@ pub fn run_steps<S: Sink>(sink: &mut S, steps: &[Step], looped: bool, flags: &Ru
     flags.done.store(true, Ordering::Relaxed);
 }
 
-/// Lanza una ejecucion en un hilo nuevo con SendInput real.
-pub fn spawn_run(steps: Vec<Step>, looped: bool) -> RunFlags {
+// ---------------------------------------------------------------------------
+// Registro de ejecuciones y modo simulacion
+// ---------------------------------------------------------------------------
+
+/// Cuantas lineas guarda el registro.
+pub const LOG_CAP: usize = 200;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct LogLine {
+    /// Hora local "HH:MM:SS.mmm".
+    pub time: String,
+    pub script: String,
+    pub text: String,
+}
+
+/// Hora local con milisegundos.
+pub fn local_time() -> String {
+    use windows_sys::Win32::Foundation::SYSTEMTIME;
+    use windows_sys::Win32::System::SystemInformation::GetLocalTime;
+    let mut t: SYSTEMTIME = unsafe { std::mem::zeroed() };
+    unsafe { GetLocalTime(&mut t) };
+    format!(
+        "{:02}:{:02}:{:02}.{:03}",
+        t.wHour, t.wMinute, t.wSecond, t.wMilliseconds
+    )
+}
+
+/// Agrega una linea al registro compartido (descarta las mas viejas).
+pub fn push_log(status: &Mutex<EngineStatus>, script: &str, text: String) {
+    if let Ok(mut st) = status.lock() {
+        if st.log.len() >= LOG_CAP {
+            st.log.pop_front();
+        }
+        st.log.push_back(LogLine {
+            time: local_time(),
+            script: script.to_string(),
+            text,
+        });
+        st.log_seq += 1;
+    }
+}
+
+/// Como se ejecuta una secuencia: nombre para el registro y si se simula.
+#[derive(Clone)]
+pub struct RunCtx {
+    pub name: String,
+    pub status: Option<Arc<Mutex<EngineStatus>>>,
+    /// No manda nada al sistema: solo lo anota en el registro.
+    pub simulate: bool,
+}
+
+/// Envuelve un destino real (o ninguno, en simulacion) y anota cada accion.
+pub struct LogSink<S: Sink> {
+    inner: Option<S>,
+    ctx: RunCtx,
+    t0: Instant,
+}
+
+impl<S: Sink> LogSink<S> {
+    pub fn new(inner: Option<S>, ctx: RunCtx) -> Self {
+        LogSink {
+            inner,
+            ctx,
+            t0: Instant::now(),
+        }
+    }
+
+    fn log(&self, text: impl Into<String>) {
+        if let Some(st) = &self.ctx.status {
+            let ms = self.t0.elapsed().as_millis();
+            push_log(st, &self.ctx.name, format!("+{ms} ms  {}", text.into()));
+        }
+    }
+}
+
+fn arrow(down: bool) -> &'static str {
+    if down {
+        "abajo"
+    } else {
+        "arriba"
+    }
+}
+
+impl<S: Sink> Sink for LogSink<S> {
+    fn key(&mut self, k: Key, down: bool) {
+        if let Some(s) = &mut self.inner {
+            s.key(k, down);
+        }
+        self.log(format!("Tecla {} {}", k.name(), arrow(down)));
+    }
+    fn mouse_button(&mut self, b: MouseButton, down: bool) {
+        if let Some(s) = &mut self.inner {
+            s.mouse_button(b, down);
+        }
+        self.log(format!("{} {}", b.label(), arrow(down)));
+    }
+    fn mouse_move(&mut self, dx: i32, dy: i32) {
+        if let Some(s) = &mut self.inner {
+            s.mouse_move(dx, dy);
+        }
+        self.log(format!("Mover raton {dx}, {dy}"));
+    }
+    fn wheel(&mut self, delta: i32) {
+        if let Some(s) = &mut self.inner {
+            s.wheel(delta);
+        }
+        self.log(format!("Rueda {delta}"));
+    }
+}
+
+/// Lanza una ejecucion en un hilo nuevo (SendInput real, salvo en simulacion).
+pub fn spawn_run(steps: Vec<Step>, looped: bool, ctx: RunCtx) -> RunFlags {
     let flags = RunFlags::default();
     let f = flags.clone();
-    std::thread::spawn(move || run_steps(&mut RealSink, &steps, looped, &f));
+    std::thread::spawn(move || {
+        let status = ctx.status.clone();
+        let name = ctx.name.clone();
+        let simulate = ctx.simulate;
+        if let Some(st) = &status {
+            let tag = if simulate { " (simulado)" } else { "" };
+            push_log(st, &name, format!("Inicio{tag}"));
+        }
+        let t0 = Instant::now();
+        let mut sink = LogSink::new((!simulate).then_some(RealSink), ctx);
+        run_steps(&mut sink, &steps, looped, &f);
+        if let Some(st) = &status {
+            let how = if f.cancel.load(Ordering::Relaxed) {
+                "Cortado"
+            } else {
+                "Fin"
+            };
+            push_log(
+                st,
+                &name,
+                format!("{how} ({} ms)", t0.elapsed().as_millis()),
+            );
+        }
+    });
     flags
 }
 
@@ -350,11 +483,16 @@ impl EstopDetector {
 pub struct EngineSettings {
     /// Mantener PS un segundo corta todo.
     pub estop: bool,
+    /// No manda teclas: solo las anota en el registro.
+    pub simulate: bool,
 }
 
 impl Default for EngineSettings {
     fn default() -> Self {
-        EngineSettings { estop: true }
+        EngineSettings {
+            estop: true,
+            simulate: false,
+        }
     }
 }
 
@@ -385,6 +523,10 @@ pub struct EngineStatus {
     pub running: HashSet<String>,
     /// Cuantas veces se uso la parada de emergencia (la UI avisa cuando cambia).
     pub estops: u64,
+    /// Ultimas acciones ejecutadas (las mas nuevas al final).
+    pub log: VecDeque<LogLine>,
+    /// Aumenta con cada linea nueva del registro.
+    pub log_seq: u64,
 }
 
 pub fn script_is_active(s: &EngineScript, enabled: bool, paused: bool, fg_exe: &str) -> bool {
@@ -449,6 +591,7 @@ fn engine_loop(rx: Receiver<EngineMsg>, status: Arc<Mutex<EngineStatus>>, mut en
             if let Ok(mut st) = status.lock() {
                 st.estops += 1;
             }
+            push_log(&status, "Mando", "Parada de emergencia".into());
         }
 
         let active: Vec<bool> = scripts
@@ -470,7 +613,7 @@ fn engine_loop(rx: Receiver<EngineMsg>, status: Arc<Mutex<EngineStatus>>, mut en
         let triggers: Vec<&TriggerKind> = scripts.iter().map(|s| &s.script.trigger).collect();
         for ev in eval.update(&triggers, &active, &pad, now_ms) {
             match ev {
-                TrigEvent::Fire(i) => on_fire(&scripts[i], &mut runs),
+                TrigEvent::Fire(i) => on_fire(&scripts[i], &mut runs, &status, &settings),
                 TrigEvent::End(i) => on_end(&scripts[i], &runs),
             }
         }
@@ -490,7 +633,12 @@ fn effective_mode(s: &Script) -> RunMode {
     }
 }
 
-fn on_fire(s: &EngineScript, runs: &mut HashMap<String, RunFlags>) {
+fn on_fire(
+    s: &EngineScript,
+    runs: &mut HashMap<String, RunFlags>,
+    status: &Arc<Mutex<EngineStatus>>,
+    settings: &EngineSettings,
+) {
     let mode = effective_mode(&s.script);
     if let Some(r) = runs.get(&s.key) {
         if !r.done.load(Ordering::Relaxed) {
@@ -501,7 +649,15 @@ fn on_fire(s: &EngineScript, runs: &mut HashMap<String, RunFlags>) {
         }
     }
     let looped = mode != RunMode::Once;
-    runs.insert(s.key.clone(), spawn_run(s.script.steps.clone(), looped));
+    let ctx = RunCtx {
+        name: s.script.name.clone(),
+        status: Some(status.clone()),
+        simulate: settings.simulate,
+    };
+    runs.insert(
+        s.key.clone(),
+        spawn_run(s.script.steps.clone(), looped, ctx),
+    );
 }
 
 fn on_end(s: &EngineScript, runs: &HashMap<String, RunFlags>) {
@@ -837,6 +993,42 @@ mod tests {
         flags.stop_loop.store(true, Ordering::Relaxed);
         let log = h.join().unwrap();
         assert!(log.len() >= 4 && log.len() % 2 == 0, "{log:?}");
+    }
+
+    #[test]
+    fn simulated_run_only_logs() {
+        let status = Arc::new(Mutex::new(EngineStatus::default()));
+        let ctx = RunCtx {
+            name: "prueba".into(),
+            status: Some(status.clone()),
+            simulate: true,
+        };
+        let mut sink: LogSink<Rec> = LogSink::new(None, ctx);
+        let steps = vec![step(
+            0,
+            Action::KeyTap {
+                key: Key(0x41),
+                hold_ms: 1,
+            },
+        )];
+        run_steps(&mut sink, &steps, false, &RunFlags::default());
+        let st = status.lock().unwrap();
+        let texts: Vec<&str> = st.log.iter().map(|l| l.text.as_str()).collect();
+        assert_eq!(texts.len(), 2);
+        assert!(texts[0].ends_with("Tecla A abajo"), "{texts:?}");
+        assert!(texts[1].ends_with("Tecla A arriba"), "{texts:?}");
+        assert_eq!(st.log_seq, 2);
+    }
+
+    #[test]
+    fn log_keeps_last_lines() {
+        let status = Mutex::new(EngineStatus::default());
+        for i in 0..(LOG_CAP + 5) {
+            push_log(&status, "s", format!("{i}"));
+        }
+        let st = status.lock().unwrap();
+        assert_eq!(st.log.len(), LOG_CAP);
+        assert_eq!(st.log.front().unwrap().text, "5");
     }
 
     #[test]
