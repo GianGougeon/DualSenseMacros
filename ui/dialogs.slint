@@ -1,7 +1,7 @@
 // Dialogos modales, selector de teclas y avisos flotantes.
 
-import { LineEdit } from "std-widgets.slint";
-import { App, Theme } from "state.slint";
+import { LineEdit, Switch } from "std-widgets.slint";
+import { App, Theme, SettingRow } from "state.slint";
 import { ActionButton, Card, Icon, PulseDot } from "widgets.slint";
 import { Controller } from "controller.slint";
 
@@ -21,9 +21,38 @@ component DialogText inherits Text {
     wrap: word-wrap;
 }
 
+component SettingLine inherits Rectangle {
+    in property <SettingRow> item;
+    height: lay.preferred-height;
+    border-radius: 8px;
+    background: ta.has-hover ? Theme.card-hover : transparent;
+    animate background { duration: 140ms; }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { App.set-setting(root.item.id, !root.item.on); }
+    }
+    lay := HorizontalLayout {
+        padding: 10px;
+        spacing: 14px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 2px;
+            Text { text: root.item.title; font-size: 13px; font-weight: 600; color: Theme.text; }
+            Text { text: root.item.detail; font-size: 12px; color: Theme.text-dim; wrap: word-wrap; }
+        }
+        VerticalLayout {
+            alignment: center;
+            Switch {
+                checked: root.item.on;
+                toggled => { App.set-setting(root.item.id, self.checked); }
+            }
+        }
+    }
+}
+
 export component Dialogs inherits Rectangle {
     property <bool> open: App.dialog-open;
-    property <bool> wide: App.dialog == 6 || App.dialog == 7;
+    property <bool> wide: App.dialog == 6 || App.dialog == 7 || App.dialog == 11;
     Backdrop { open: root.open; }
     card := Card {
         visible: root.open || self.opacity > 0.01;
@@ -140,6 +169,16 @@ export component Dialogs inherits Rectangle {
                 ActionButton { text: "Descartar"; clicked => { App.result-choice(3); } }
                 ActionButton { text: "Agregar al final"; clicked => { App.result-choice(2); } }
                 ActionButton { text: "Reemplazar pasos"; primary: true; clicked => { App.result-choice(1); } }
+            }
+            // 11: ajustes
+            if App.dialog == 11 : VerticalLayout {
+                spacing: 4px;
+                for st in App.settings : SettingLine { item: st; }
+                HorizontalLayout {
+                    alignment: end;
+                    padding-top: 10px;
+                    ActionButton { icon: "\u{E73E}"; text: "Listo"; primary: true; clicked => { App.dialog-cancel(); } }
+                }
             }
             // 9 / 10: nombre de juego
             if App.dialog == 9 || App.dialog == 10 : VerticalLayout {

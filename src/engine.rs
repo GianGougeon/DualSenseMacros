@@ -2,7 +2,7 @@
 
 use crate::keys::Key;
 use crate::output::{self, MouseButton};
-use crate::pad::{Buttons, PadState};
+use crate::pad::{Button, Buttons, PadState};
 use crate::script::{Action, GameMode, RunMode, Script, Step, TriggerKind};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -311,8 +311,52 @@ pub fn spawn_run(steps: Vec<Step>, looped: bool) -> RunFlags {
 }
 
 // ---------------------------------------------------------------------------
+// Parada de emergencia
+// ---------------------------------------------------------------------------
+
+/// Cuanto hay que mantener PS para cortar todas las macros.
+pub const ESTOP_MS: u64 = 1000;
+
+/// Detecta "mantener PS un segundo" (una vez por pulsacion).
+#[derive(Default)]
+pub struct EstopDetector {
+    since: Option<u64>,
+    done: bool,
+}
+
+impl EstopDetector {
+    /// Devuelve `true` en el instante en que se cumple el tiempo.
+    pub fn update(&mut self, pressed: bool, now_ms: u64) -> bool {
+        if !pressed {
+            self.since = None;
+            self.done = false;
+            return false;
+        }
+        let t0 = *self.since.get_or_insert(now_ms);
+        if !self.done && now_ms.saturating_sub(t0) >= ESTOP_MS {
+            self.done = true;
+            return true;
+        }
+        false
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Hilo del motor
 // ---------------------------------------------------------------------------
+
+/// Opciones del motor que se cambian desde Ajustes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EngineSettings {
+    /// Mantener PS un segundo corta todo.
+    pub estop: bool,
+}
+
+impl Default for EngineSettings {
+    fn default() -> Self {
+        EngineSettings { estop: true }
+    }
+}
 
 /// Script listo para el motor, con los datos de su juego.
 #[derive(Clone, Debug)]
@@ -331,6 +375,7 @@ pub enum EngineMsg {
     Enabled(bool),
     /// Pausa los disparos (por ejemplo mientras se graba el mando).
     Paused(bool),
+    Settings(EngineSettings),
     StopAll,
 }
 
@@ -338,6 +383,8 @@ pub enum EngineMsg {
 #[derive(Default)]
 pub struct EngineStatus {
     pub running: HashSet<String>,
+    /// Cuantas veces se uso la parada de emergencia (la UI avisa cuando cambia).
+    pub estops: u64,
 }
 
 pub fn script_is_active(s: &EngineScript, enabled: bool, paused: bool, fg_exe: &str) -> bool {
@@ -368,6 +415,8 @@ fn engine_loop(rx: Receiver<EngineMsg>, status: Arc<Mutex<EngineStatus>>, mut en
     let mut pad = PadState::default();
     let mut fg = String::new();
     let mut paused = false;
+    let mut settings = EngineSettings::default();
+    let mut estop = EstopDetector::default();
     let mut runs: HashMap<String, RunFlags> = HashMap::new();
 
     loop {
@@ -382,6 +431,7 @@ fn engine_loop(rx: Receiver<EngineMsg>, status: Arc<Mutex<EngineStatus>>, mut en
             Ok(EngineMsg::Foreground(exe)) => fg = exe,
             Ok(EngineMsg::Enabled(e)) => enabled = e,
             Ok(EngineMsg::Paused(p)) => paused = p,
+            Ok(EngineMsg::Settings(s)) => settings = s,
             Ok(EngineMsg::StopAll) => {
                 for r in runs.values() {
                     r.cancel.store(true, Ordering::Relaxed);
@@ -389,6 +439,16 @@ fn engine_loop(rx: Receiver<EngineMsg>, status: Arc<Mutex<EngineStatus>>, mut en
             }
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => break,
+        }
+
+        let now_ms = start.elapsed().as_millis() as u64;
+        if estop.update(settings.estop && pad.buttons.has(Button::Ps), now_ms) {
+            for r in runs.values() {
+                r.cancel.store(true, Ordering::Relaxed);
+            }
+            if let Ok(mut st) = status.lock() {
+                st.estops += 1;
+            }
         }
 
         let active: Vec<bool> = scripts
@@ -408,7 +468,6 @@ fn engine_loop(rx: Receiver<EngineMsg>, status: Arc<Mutex<EngineStatus>>, mut en
         }
 
         let triggers: Vec<&TriggerKind> = scripts.iter().map(|s| &s.script.trigger).collect();
-        let now_ms = start.elapsed().as_millis() as u64;
         for ev in eval.update(&triggers, &active, &pad, now_ms) {
             match ev {
                 TrigEvent::Fire(i) => on_fire(&scripts[i], &mut runs),
@@ -778,6 +837,21 @@ mod tests {
         flags.stop_loop.store(true, Ordering::Relaxed);
         let log = h.join().unwrap();
         assert!(log.len() >= 4 && log.len() % 2 == 0, "{log:?}");
+    }
+
+    #[test]
+    fn estop_after_one_second_once() {
+        let mut e = EstopDetector::default();
+        assert!(!e.update(true, 0));
+        assert!(!e.update(true, 999));
+        assert!(e.update(true, 1000));
+        assert!(!e.update(true, 3000));
+        assert!(!e.update(false, 3010));
+        // Toque corto: nada.
+        assert!(!e.update(true, 4000));
+        assert!(!e.update(false, 4300));
+        assert!(!e.update(true, 5000));
+        assert!(e.update(true, 6000));
     }
 
     #[test]

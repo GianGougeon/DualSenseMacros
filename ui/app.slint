@@ -1,13 +1,13 @@
 // Ventana principal de DualSense Macros.
 
 import { Switch } from "std-widgets.slint";
-import { App, Theme, TreeRow, StepRow, MapRow } from "state.slint";
+import { App, Theme, TreeRow, StepRow, MapRow, SettingRow } from "state.slint";
 import { ActionButton, Icon, IconButton, PulseDot } from "widgets.slint";
 import { Sidebar } from "sidebar.slint";
 import { Editor } from "editor.slint";
 import { Dialogs, KeyPicker, Toast } from "dialogs.slint";
 
-export { App, Theme, TreeRow, StepRow, MapRow }
+export { App, Theme, TreeRow, StepRow, MapRow, SettingRow }
 
 component Pill inherits Rectangle {
     height: 30px;
@@ -118,6 +118,12 @@ component TopBar inherits Rectangle {
             icon: "\u{E72C}";
             hint: "Recargar desde el disco";
             clicked => { App.reload(); }
+        }
+        IconButton {
+            y: (parent.height - self.height) / 2;
+            icon: "\u{E713}";
+            hint: "Ajustes";
+            clicked => { App.open-settings(); }
         }
     }
     Rectangle {

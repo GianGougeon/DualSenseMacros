@@ -32,6 +32,14 @@ export struct MapRow {
     target: string,
 }
 
+// Una opcion de Ajustes (interruptor con descripcion).
+export struct SettingRow {
+    id: string,
+    title: string,
+    detail: string,
+    on: bool,
+}
+
 export global Theme {
     out property <color> bg: #131418;
     out property <color> sidebar: #1a1b20;
@@ -59,6 +67,9 @@ export global App {
     in property <string> fg-exe;
     in-out property <bool> macros-enabled: true;
     in property <string> stop-key-name: "F12";
+
+    // Ajustes
+    in property <[SettingRow]> settings;
 
     // Lista
     in property <[TreeRow]> tree;
@@ -129,6 +140,8 @@ export global App {
     in property <bool> toast-visible;
 
     callback toggle-macros(bool);
+    callback open-settings();
+    callback set-setting(string, bool);
     callback stop-all();
     callback open-folder();
     callback reload();

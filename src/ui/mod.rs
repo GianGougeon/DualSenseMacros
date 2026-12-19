@@ -72,6 +72,7 @@ enum Dialog {
     Result(usize, usize, Vec<Step>),
     NewGame,
     RenameGame(usize),
+    Settings,
 }
 
 impl Dialog {
@@ -87,6 +88,7 @@ impl Dialog {
             Dialog::Result(..) => 8,
             Dialog::NewGame => 9,
             Dialog::RenameGame(_) => 10,
+            Dialog::Settings => 11,
         }
     }
 }
@@ -121,6 +123,7 @@ struct Ctl {
     opt_moves: bool,
     toast: Option<(String, bool, Instant)>,
     running: HashSet<String>,
+    estops_seen: u64,
     fg_exe: String,
     /// Texto inicial para el campo del dialogo (se aplica una vez).
     dialog_input: Option<String>,
@@ -130,6 +133,13 @@ struct Ctl {
     pressed: Rc<VecModel<bool>>,
     selected_buttons: Rc<VecModel<bool>>,
     mapping: Rc<VecModel<MapRow>>,
+    settings: Rc<VecModel<SettingRow>>,
+}
+
+fn engine_settings(c: &crate::script::AppConfig) -> engine::EngineSettings {
+    engine::EngineSettings {
+        estop: c.estop_enabled,
+    }
 }
 
 fn ss(s: impl AsRef<str>) -> SharedString {
@@ -320,6 +330,39 @@ impl Ctl {
 
     fn sync_engine(&self) {
         engine::send_scripts(&self.tx, &self.lib);
+    }
+
+    fn sync_settings(&self) {
+        let _ = self
+            .tx
+            .send(EngineMsg::Settings(engine_settings(&self.lib.config)));
+    }
+
+    fn setting_rows(&self) -> Vec<SettingRow> {
+        let c = &self.lib.config;
+        let row = |id: &str, title: &str, detail: &str, on: bool| SettingRow {
+            id: ss(id),
+            title: ss(title),
+            detail: ss(detail),
+            on,
+        };
+        vec![row(
+            "estop",
+            "Parada de emergencia",
+            "Mantener PS un segundo corta todas las macros y suelta las teclas.",
+            c.estop_enabled,
+        )]
+    }
+
+    fn set_setting(&mut self, id: &str, on: bool) {
+        let c = &mut self.lib.config;
+        match id {
+            "estop" => c.estop_enabled = on,
+            _ => return,
+        }
+        let r = self.lib.save_config();
+        self.report(r);
+        self.sync_settings();
     }
 
     fn toast(&mut self, text: impl Into<String>, error: bool) {
@@ -647,6 +690,7 @@ impl Ctl {
             ),
             Dialog::NewGame => ("Nuevo juego".into(), "Se crea una carpeta para sus scripts.".into()),
             Dialog::RenameGame(_) => ("Renombrar juego".into(), String::new()),
+            Dialog::Settings => ("Ajustes".into(), String::new()),
         };
         if let Some(text) = self.dialog_input.take() {
             g.set_dialog_input(ss(text));
@@ -657,6 +701,9 @@ impl Ctl {
             g.set_dialog(code);
             g.set_dialog_title(ss(title));
             g.set_dialog_text(ss(text));
+        }
+        if let Dialog::Settings = self.dialog {
+            sync_vec(&self.settings, self.setting_rows());
         }
         if let Dialog::Mapping(m) = &self.dialog {
             let rows = m
@@ -731,11 +778,15 @@ impl Ctl {
         g.set_stick_matching(matching);
 
         // Scripts en ejecucion.
-        let running = self
+        let (running, estops) = self
             .status
             .lock()
-            .map(|s| s.running.clone())
+            .map(|s| (s.running.clone(), s.estops))
             .unwrap_or_default();
+        if estops != self.estops_seen {
+            self.estops_seen = estops;
+            self.toast("Parada de emergencia: se cortaron todas las macros", true);
+        }
         if running != self.running {
             self.running = running;
             dirty = true;
@@ -845,6 +896,7 @@ pub fn run(
 ) -> Result<(), slint::PlatformError> {
     let ui = AppWindow::new()?;
     engine::send_scripts(&tx, &lib);
+    let _ = tx.send(EngineMsg::Settings(engine_settings(&lib.config)));
 
     let ctl = Rc::new(RefCell::new(Ctl {
         sel_game: if lib.games.is_empty() { None } else { Some(0) },
@@ -868,6 +920,7 @@ pub fn run(
         opt_moves: false,
         toast: None,
         running: HashSet::new(),
+        estops_seen: 0,
         fg_exe: String::new(),
         dialog_input: None,
         tree: Rc::new(VecModel::default()),
@@ -875,6 +928,7 @@ pub fn run(
         pressed: Rc::new(VecModel::from(vec![false; Button::ALL.len()])),
         selected_buttons: Rc::new(VecModel::from(vec![false; Button::ALL.len()])),
         mapping: Rc::new(VecModel::default()),
+        settings: Rc::new(VecModel::default()),
     }));
 
     {
@@ -885,6 +939,7 @@ pub fn run(
         g.set_pressed(ModelRc::from(c.pressed.clone()));
         g.set_sel_buttons(ModelRc::from(c.selected_buttons.clone()));
         g.set_mapping(ModelRc::from(c.mapping.clone()));
+        g.set_settings(ModelRc::from(c.settings.clone()));
         let keys: Vec<SharedString> = Key::all().iter().map(|k| ss(k.name())).collect();
         g.set_key_names(ModelRc::from(Rc::new(VecModel::from(keys))));
         let mice: Vec<SharedString> = MouseButton::ALL.iter().map(|b| ss(b.label())).collect();
@@ -905,6 +960,12 @@ pub fn run(
             },
             false,
         );
+    });
+    on!(ui, ctl, on_open_settings, |c| {
+        c.dialog = Dialog::Settings;
+    });
+    on!(ui, ctl, on_set_setting, |c, id, on| {
+        c.set_setting(id.as_str(), on);
     });
     on!(ui, ctl, on_stop_all, |c| {
         let _ = c.tx.send(EngineMsg::StopAll);

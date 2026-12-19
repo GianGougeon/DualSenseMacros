@@ -184,6 +184,8 @@ pub struct AppConfig {
     pub macros_enabled: bool,
     /// Tecla que detiene las grabaciones de teclado (no se graba).
     pub stop_record_key: Key,
+    /// Mantener PS un segundo corta todas las macros.
+    pub estop_enabled: bool,
 }
 
 impl Default for AppConfig {
@@ -191,6 +193,7 @@ impl Default for AppConfig {
         AppConfig {
             macros_enabled: true,
             stop_record_key: Key(0x7B), // F12
+            estop_enabled: true,
         }
     }
 }
