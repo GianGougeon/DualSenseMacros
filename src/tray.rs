@@ -307,6 +307,9 @@ pub fn spawn(events: Sender<TrayEvent>, macros_on: Arc<AtomicBool>) {
             if hwnd.is_null() {
                 return;
             }
+            // Si esta copia corre como administrador, una copia normal igual puede pedirle
+            // que se muestre (Windows filtra los mensajes de procesos con menos permisos).
+            ChangeWindowMessageFilterEx(hwnd, WM_SHOW_ME, MSGFLT_ALLOW, std::ptr::null_mut());
             HWND_TRAY.store(hwnd as isize, Ordering::Relaxed);
             add_icon(hwnd);
             let mut msg: MSG = std::mem::zeroed();
