@@ -1,0 +1,26 @@
+[package]
+name = "dualsense-macros"
+version = "0.1.0"
+edition = "2021"
+description = "Macros de teclado y raton disparadas desde un DualSense (PS5) en PC"
+
+[dependencies]
+eframe = "0.38"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+dirs = "7"
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Devices_HumanInterfaceDevice",
+    "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_Media",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_Threading",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[profile.release]
+strip = true
