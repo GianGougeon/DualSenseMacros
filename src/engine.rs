@@ -1,0 +1,695 @@
+//! Evalua disparadores y ejecuta secuencias en hilos.
+
+use crate::keys::Key;
+use crate::output::{self, MouseButton};
+use crate::pad::{Buttons, PadState};
+use crate::script::{Action, GameMode, RunMode, Script, Step, TriggerKind};
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+// ---------------------------------------------------------------------------
+// Evaluacion de disparadores (logica pura, testeable)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrigEvent {
+    /// El disparador del script `i` se activo.
+    Fire(usize),
+    /// El disparador del script `i` dejo de estar sostenido.
+    End(usize),
+}
+
+#[derive(Debug, Default, Clone)]
+struct TrigState {
+    held: bool,
+    fired: bool,
+    press_at: Option<u64>,
+    last_tap_at: Option<u64>,
+}
+
+/// Lleva el estado de cada disparador entre reportes del mando.
+#[derive(Default)]
+pub struct Evaluator {
+    states: Vec<TrigState>,
+}
+
+fn combo_set(t: &TriggerKind) -> Option<Buttons> {
+    match t {
+        TriggerKind::Combo { buttons } if !buttons.is_empty() => Some(Buttons::from_list(buttons)),
+        _ => None,
+    }
+}
+
+/// Condicion "sostenida" del disparador con el estado actual del mando.
+fn condition(t: &TriggerKind, pad: &PadState, was_held: bool) -> bool {
+    match t {
+        TriggerKind::Combo { .. } => combo_set(t).is_some_and(|s| pad.buttons.contains_all(s)),
+        TriggerKind::Hold { button, .. }
+        | TriggerKind::DoubleTap { button, .. }
+        | TriggerKind::Release { button } => pad.buttons.has(*button),
+        TriggerKind::Stick { stick, dir, min_mag } => pad.stick_dir(*stick, *min_mag) == Some(*dir),
+        TriggerKind::Trigger { trigger, threshold } => {
+            let v = pad.trigger(*trigger);
+            // Histeresis para que no tiemble cerca del umbral.
+            let limit = if was_held { threshold.saturating_sub(10) } else { *threshold };
+            v >= limit.max(1)
+        }
+    }
+}
+
+impl Evaluator {
+    /// Reinicia el estado para una lista nueva de scripts, tomando lo que ya esta
+    /// presionado como "sostenido" para no dispararlo de golpe.
+    pub fn reset(&mut self, triggers: &[&TriggerKind], pad: &PadState) {
+        self.states = triggers
+            .iter()
+            .map(|t| TrigState {
+                held: condition(t, pad, false),
+                ..Default::default()
+            })
+            .collect();
+    }
+
+    /// Evalua un reporte. `active[i]` indica si el script `i` puede dispararse.
+    pub fn update(
+        &mut self,
+        triggers: &[&TriggerKind],
+        active: &[bool],
+        pad: &PadState,
+        now_ms: u64,
+    ) -> Vec<TrigEvent> {
+        if self.states.len() != triggers.len() {
+            self.reset(triggers, pad);
+        }
+        // Combinaciones activas que estan completas ahora mismo.
+        let held_combos: Vec<Buttons> = triggers
+            .iter()
+            .zip(active)
+            .filter(|(_, a)| **a)
+            .filter_map(|(t, _)| combo_set(t))
+            .filter(|s| pad.buttons.contains_all(*s))
+            .collect();
+
+        let mut out = Vec::new();
+        for (i, t) in triggers.iter().enumerate() {
+            let st = &mut self.states[i];
+            let cond = condition(t, pad, st.held);
+            let rising = cond && !st.held;
+            let falling = !cond && st.held;
+            st.held = cond;
+            if !active[i] {
+                st.fired = false;
+                st.press_at = None;
+                st.last_tap_at = None;
+                continue;
+            }
+            match t {
+                TriggerKind::Combo { .. } => {
+                    if rising {
+                        let me = combo_set(t).unwrap();
+                        // Gana la combinacion mas grande: "L1+X" tapa a "X".
+                        let covered = held_combos
+                            .iter()
+                            .any(|o| o.0 != me.0 && o.contains_all(me));
+                        if !covered {
+                            st.fired = true;
+                            out.push(TrigEvent::Fire(i));
+                        }
+                    }
+                }
+                TriggerKind::Hold { ms, .. } => {
+                    if rising {
+                        st.press_at = Some(now_ms);
+                    }
+                    if cond && !st.fired {
+                        if let Some(t0) = st.press_at {
+                            if now_ms.saturating_sub(t0) >= *ms as u64 {
+                                st.fired = true;
+                                out.push(TrigEvent::Fire(i));
+                            }
+                        }
+                    }
+                    if !cond {
+                        st.press_at = None;
+                    }
+                }
+                TriggerKind::DoubleTap { max_gap_ms, .. } => {
+                    if rising {
+                        match st.last_tap_at {
+                            Some(t0) if now_ms.saturating_sub(t0) <= *max_gap_ms as u64 => {
+                                st.last_tap_at = None;
+                                st.fired = true;
+                                out.push(TrigEvent::Fire(i));
+                            }
+                            _ => st.last_tap_at = Some(now_ms),
+                        }
+                    }
+                }
+                TriggerKind::Release { .. } => {
+                    if falling {
+                        out.push(TrigEvent::Fire(i));
+                    }
+                    continue;
+                }
+                TriggerKind::Stick { .. } | TriggerKind::Trigger { .. } => {
+                    if rising {
+                        st.fired = true;
+                        out.push(TrigEvent::Fire(i));
+                    }
+                }
+            }
+            if falling && st.fired {
+                st.fired = false;
+                out.push(TrigEvent::End(i));
+            }
+        }
+        out
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Ejecucion de pasos
+// ---------------------------------------------------------------------------
+
+/// Destino de las acciones (SendInput real o uno de prueba).
+pub trait Sink {
+    fn key(&mut self, k: Key, down: bool);
+    fn mouse_button(&mut self, b: MouseButton, down: bool);
+    fn mouse_move(&mut self, dx: i32, dy: i32);
+    fn wheel(&mut self, delta: i32);
+}
+
+pub struct RealSink;
+
+impl Sink for RealSink {
+    fn key(&mut self, k: Key, down: bool) {
+        output::key(k, down)
+    }
+    fn mouse_button(&mut self, b: MouseButton, down: bool) {
+        output::mouse_button(b, down)
+    }
+    fn mouse_move(&mut self, dx: i32, dy: i32) {
+        output::mouse_move(dx, dy)
+    }
+    fn wheel(&mut self, delta: i32) {
+        output::wheel(delta)
+    }
+}
+
+/// Banderas de control de una ejecucion.
+#[derive(Clone, Default)]
+pub struct RunFlags {
+    /// Corta ya mismo (suelta todo lo presionado).
+    pub cancel: Arc<AtomicBool>,
+    /// Termina al final de la vuelta actual del bucle.
+    pub stop_loop: Arc<AtomicBool>,
+    pub done: Arc<AtomicBool>,
+}
+
+/// Ejecuta los pasos (una vez o en bucle) y al final suelta todo lo que haya quedado presionado.
+pub fn run_steps<S: Sink>(sink: &mut S, steps: &[Step], looped: bool, flags: &RunFlags) {
+    let cancel = &*flags.cancel;
+    let mut keys: Vec<Key> = Vec::new();
+    let mut buttons: Vec<MouseButton> = Vec::new();
+    let total: u64 = steps
+        .iter()
+        .map(|s| {
+            s.delay_ms as u64
+                + match s.action {
+                    Action::KeyTap { hold_ms, .. } | Action::MouseClick { hold_ms, .. } => hold_ms as u64,
+                    _ => 0,
+                }
+        })
+        .sum();
+    'outer: loop {
+        for step in steps {
+            if !output::precise_sleep(Duration::from_millis(step.delay_ms as u64), cancel) {
+                break 'outer;
+            }
+            match &step.action {
+                Action::KeyTap { key, hold_ms } => {
+                    sink.key(*key, true);
+                    keys.push(*key);
+                    if !output::precise_sleep(Duration::from_millis(*hold_ms as u64), cancel) {
+                        break 'outer;
+                    }
+                    sink.key(*key, false);
+                    keys.retain(|k| k != key);
+                }
+                Action::KeyDown { key } => {
+                    sink.key(*key, true);
+                    if !keys.contains(key) {
+                        keys.push(*key);
+                    }
+                }
+                Action::KeyUp { key } => {
+                    sink.key(*key, false);
+                    keys.retain(|k| k != key);
+                }
+                Action::MouseClick { button, hold_ms } => {
+                    sink.mouse_button(*button, true);
+                    buttons.push(*button);
+                    if !output::precise_sleep(Duration::from_millis(*hold_ms as u64), cancel) {
+                        break 'outer;
+                    }
+                    sink.mouse_button(*button, false);
+                    buttons.retain(|b| b != button);
+                }
+                Action::MouseDown { button } => {
+                    sink.mouse_button(*button, true);
+                    if !buttons.contains(button) {
+                        buttons.push(*button);
+                    }
+                }
+                Action::MouseUp { button } => {
+                    sink.mouse_button(*button, false);
+                    buttons.retain(|b| b != button);
+                }
+                Action::MouseMove { dx, dy } => sink.mouse_move(*dx, *dy),
+                Action::Wheel { delta } => sink.wheel(*delta),
+                Action::Wait => {}
+            }
+        }
+        if !looped || cancel.load(Ordering::Relaxed) || flags.stop_loop.load(Ordering::Relaxed) {
+            break;
+        }
+        if total == 0 {
+            // Evita un bucle a maxima velocidad con una secuencia sin esperas.
+            if !output::precise_sleep(Duration::from_millis(10), cancel) {
+                break;
+            }
+        }
+    }
+    for k in keys.into_iter().rev() {
+        sink.key(k, false);
+    }
+    for b in buttons.into_iter().rev() {
+        sink.mouse_button(b, false);
+    }
+    flags.done.store(true, Ordering::Relaxed);
+}
+
+/// Lanza una ejecucion en un hilo nuevo con SendInput real.
+pub fn spawn_run(steps: Vec<Step>, looped: bool) -> RunFlags {
+    let flags = RunFlags::default();
+    let f = flags.clone();
+    std::thread::spawn(move || run_steps(&mut RealSink, &steps, looped, &f));
+    flags
+}
+
+// ---------------------------------------------------------------------------
+// Hilo del motor
+// ---------------------------------------------------------------------------
+
+/// Script listo para el motor, con los datos de su juego.
+#[derive(Clone, Debug)]
+pub struct EngineScript {
+    /// Identificador estable: "<juego>/<archivo>".
+    pub key: String,
+    pub script: Script,
+    pub game_mode: GameMode,
+    pub game_exe: String,
+}
+
+pub enum EngineMsg {
+    Pad(PadState),
+    Scripts(Vec<EngineScript>),
+    Foreground(String),
+    Enabled(bool),
+    /// Pausa los disparos (por ejemplo mientras se graba el mando).
+    Paused(bool),
+    StopAll,
+}
+
+/// Estado visible para la interfaz.
+#[derive(Default)]
+pub struct EngineStatus {
+    pub running: HashSet<String>,
+}
+
+pub fn script_is_active(s: &EngineScript, enabled: bool, paused: bool, fg_exe: &str) -> bool {
+    enabled
+        && !paused
+        && s.script.enabled
+        && match s.game_mode {
+            GameMode::Always => true,
+            GameMode::Off => false,
+            GameMode::Foreground => !s.game_exe.trim().is_empty() && s.game_exe.trim().eq_ignore_ascii_case(fg_exe),
+        }
+}
+
+pub fn spawn(rx: Receiver<EngineMsg>, status: Arc<Mutex<EngineStatus>>, enabled: bool) {
+    std::thread::Builder::new()
+        .name("motor".into())
+        .spawn(move || engine_loop(rx, status, enabled))
+        .expect("no se pudo crear el hilo del motor");
+}
+
+fn engine_loop(rx: Receiver<EngineMsg>, status: Arc<Mutex<EngineStatus>>, mut enabled: bool) {
+    output::init_timer();
+    let start = Instant::now();
+    let mut scripts: Vec<EngineScript> = Vec::new();
+    let mut eval = Evaluator::default();
+    let mut pad = PadState::default();
+    let mut fg = String::new();
+    let mut paused = false;
+    let mut runs: HashMap<String, RunFlags> = HashMap::new();
+
+    loop {
+        let msg = rx.recv_timeout(Duration::from_millis(5));
+        match msg {
+            Ok(EngineMsg::Pad(p)) => pad = p,
+            Ok(EngineMsg::Scripts(s)) => {
+                scripts = s;
+                let t: Vec<&TriggerKind> = scripts.iter().map(|s| &s.script.trigger).collect();
+                eval.reset(&t, &pad);
+            }
+            Ok(EngineMsg::Foreground(exe)) => fg = exe,
+            Ok(EngineMsg::Enabled(e)) => enabled = e,
+            Ok(EngineMsg::Paused(p)) => paused = p,
+            Ok(EngineMsg::StopAll) => {
+                for r in runs.values() {
+                    r.cancel.store(true, Ordering::Relaxed);
+                }
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => break,
+        }
+
+        let active: Vec<bool> = scripts
+            .iter()
+            .map(|s| script_is_active(s, enabled, paused, &fg))
+            .collect();
+
+        // Corta lo que ya no deberia correr (script borrado, desactivado o juego fuera de foco).
+        for (key, r) in runs.iter() {
+            let still = scripts.iter().zip(&active).any(|(s, a)| *a && &s.key == key);
+            if !still {
+                r.cancel.store(true, Ordering::Relaxed);
+            }
+        }
+
+        let triggers: Vec<&TriggerKind> = scripts.iter().map(|s| &s.script.trigger).collect();
+        let now_ms = start.elapsed().as_millis() as u64;
+        for ev in eval.update(&triggers, &active, &pad, now_ms) {
+            match ev {
+                TrigEvent::Fire(i) => on_fire(&scripts[i], &mut runs),
+                TrigEvent::End(i) => on_end(&scripts[i], &runs),
+            }
+        }
+
+        runs.retain(|_, r| !r.done.load(Ordering::Relaxed));
+        if let Ok(mut st) = status.lock() {
+            st.running = runs.keys().cloned().collect();
+        }
+    }
+}
+
+fn effective_mode(s: &Script) -> RunMode {
+    match (&s.trigger, s.run_mode) {
+        // Soltar no tiene "mantener": se ejecuta una vez.
+        (TriggerKind::Release { .. }, RunMode::RepeatWhileHeld) => RunMode::Once,
+        (_, m) => m,
+    }
+}
+
+fn on_fire(s: &EngineScript, runs: &mut HashMap<String, RunFlags>) {
+    let mode = effective_mode(&s.script);
+    if let Some(r) = runs.get(&s.key) {
+        if !r.done.load(Ordering::Relaxed) {
+            if mode == RunMode::Toggle {
+                r.cancel.store(true, Ordering::Relaxed);
+            }
+            return;
+        }
+    }
+    let looped = mode != RunMode::Once;
+    runs.insert(s.key.clone(), spawn_run(s.script.steps.clone(), looped));
+}
+
+fn on_end(s: &EngineScript, runs: &HashMap<String, RunFlags>) {
+    let Some(r) = runs.get(&s.key) else { return };
+    if s.script.cancel_on_release {
+        r.cancel.store(true, Ordering::Relaxed);
+    } else if effective_mode(&s.script) == RunMode::RepeatWhileHeld {
+        r.stop_loop.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Envia la lista de scripts al motor.
+pub fn send_scripts(tx: &Sender<EngineMsg>, lib: &crate::script::Library) {
+    let list = lib
+        .games
+        .iter()
+        .flat_map(|g| {
+            g.scripts.iter().map(move |s| EngineScript {
+                key: format!("{}/{}", g.name, s.file),
+                script: s.clone(),
+                game_mode: g.config.mode,
+                game_exe: g.config.exe.clone(),
+            })
+        })
+        .collect();
+    let _ = tx.send(EngineMsg::Scripts(list));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pad::{Button, Dir8, Stick, Trigger};
+
+    fn pad(buttons: &[Button]) -> PadState {
+        PadState {
+            buttons: Buttons::from_list(buttons),
+            ..Default::default()
+        }
+    }
+
+    fn combo(b: &[Button]) -> TriggerKind {
+        TriggerKind::Combo { buttons: b.to_vec() }
+    }
+
+    #[test]
+    fn combo_fires_once_and_ends() {
+        let t = [combo(&[Button::L1, Button::Cross])];
+        let tr: Vec<&TriggerKind> = t.iter().collect();
+        let mut e = Evaluator::default();
+        assert!(e.update(&tr, &[true], &pad(&[]), 0).is_empty());
+        assert!(e.update(&tr, &[true], &pad(&[Button::L1]), 10).is_empty());
+        assert_eq!(e.update(&tr, &[true], &pad(&[Button::L1, Button::Cross]), 20), vec![TrigEvent::Fire(0)]);
+        assert!(e.update(&tr, &[true], &pad(&[Button::L1, Button::Cross]), 30).is_empty());
+        assert_eq!(e.update(&tr, &[true], &pad(&[Button::L1]), 40), vec![TrigEvent::End(0)]);
+    }
+
+    #[test]
+    fn bigger_combo_wins() {
+        let t = [combo(&[Button::Cross]), combo(&[Button::L1, Button::Cross])];
+        let tr: Vec<&TriggerKind> = t.iter().collect();
+        let mut e = Evaluator::default();
+        e.update(&tr, &[true, true], &pad(&[]), 0);
+        e.update(&tr, &[true, true], &pad(&[Button::L1]), 5);
+        assert_eq!(
+            e.update(&tr, &[true, true], &pad(&[Button::L1, Button::Cross]), 10),
+            vec![TrigEvent::Fire(1)]
+        );
+        // Solo X: dispara el script corto.
+        let mut e = Evaluator::default();
+        e.update(&tr, &[true, true], &pad(&[]), 0);
+        assert_eq!(e.update(&tr, &[true, true], &pad(&[Button::Cross]), 10), vec![TrigEvent::Fire(0)]);
+        // Si el grande esta inactivo, el chico se dispara igual.
+        let mut e = Evaluator::default();
+        e.update(&tr, &[true, false], &pad(&[Button::L1]), 0);
+        assert_eq!(
+            e.update(&tr, &[true, false], &pad(&[Button::L1, Button::Cross]), 10),
+            vec![TrigEvent::Fire(0)]
+        );
+    }
+
+    #[test]
+    fn inactive_does_not_fire() {
+        let t = [combo(&[Button::Cross])];
+        let tr: Vec<&TriggerKind> = t.iter().collect();
+        let mut e = Evaluator::default();
+        e.update(&tr, &[false], &pad(&[]), 0);
+        assert!(e.update(&tr, &[false], &pad(&[Button::Cross]), 10).is_empty());
+    }
+
+    #[test]
+    fn already_held_on_reset_does_not_fire() {
+        let t = [combo(&[Button::Cross])];
+        let tr: Vec<&TriggerKind> = t.iter().collect();
+        let mut e = Evaluator::default();
+        e.reset(&tr, &pad(&[Button::Cross]));
+        assert!(e.update(&tr, &[true], &pad(&[Button::Cross]), 10).is_empty());
+    }
+
+    #[test]
+    fn hold_fires_after_time() {
+        let t = [TriggerKind::Hold { button: Button::Circle, ms: 500 }];
+        let tr: Vec<&TriggerKind> = t.iter().collect();
+        let mut e = Evaluator::default();
+        e.update(&tr, &[true], &pad(&[]), 0);
+        assert!(e.update(&tr, &[true], &pad(&[Button::Circle]), 100).is_empty());
+        assert!(e.update(&tr, &[true], &pad(&[Button::Circle]), 599).is_empty());
+        assert_eq!(e.update(&tr, &[true], &pad(&[Button::Circle]), 600), vec![TrigEvent::Fire(0)]);
+        assert!(e.update(&tr, &[true], &pad(&[Button::Circle]), 900).is_empty());
+        assert_eq!(e.update(&tr, &[true], &pad(&[]), 950), vec![TrigEvent::End(0)]);
+        // Toque corto: nada.
+        assert!(e.update(&tr, &[true], &pad(&[Button::Circle]), 1000).is_empty());
+        assert!(e.update(&tr, &[true], &pad(&[]), 1100).is_empty());
+    }
+
+    #[test]
+    fn double_tap() {
+        let t = [TriggerKind::DoubleTap { button: Button::Square, max_gap_ms: 300 }];
+        let tr: Vec<&TriggerKind> = t.iter().collect();
+        let mut e = Evaluator::default();
+        e.update(&tr, &[true], &pad(&[]), 0);
+        assert!(e.update(&tr, &[true], &pad(&[Button::Square]), 10).is_empty());
+        assert!(e.update(&tr, &[true], &pad(&[]), 80).is_empty());
+        assert_eq!(e.update(&tr, &[true], &pad(&[Button::Square]), 200), vec![TrigEvent::Fire(0)]);
+        assert_eq!(e.update(&tr, &[true], &pad(&[]), 250), vec![TrigEvent::End(0)]);
+        // Toques muy separados: no.
+        assert!(e.update(&tr, &[true], &pad(&[Button::Square]), 1000).is_empty());
+        assert!(e.update(&tr, &[true], &pad(&[]), 1050).is_empty());
+        assert!(e.update(&tr, &[true], &pad(&[Button::Square]), 1500).is_empty());
+    }
+
+    #[test]
+    fn release_fires_on_falling_edge() {
+        let t = [TriggerKind::Release { button: Button::R1 }];
+        let tr: Vec<&TriggerKind> = t.iter().collect();
+        let mut e = Evaluator::default();
+        e.update(&tr, &[true], &pad(&[]), 0);
+        assert!(e.update(&tr, &[true], &pad(&[Button::R1]), 10).is_empty());
+        assert_eq!(e.update(&tr, &[true], &pad(&[]), 20), vec![TrigEvent::Fire(0)]);
+    }
+
+    #[test]
+    fn stick_and_trigger() {
+        let t = [
+            TriggerKind::Stick { stick: Stick::Right, dir: Dir8::Up, min_mag: 0.6 },
+            TriggerKind::Trigger { trigger: Trigger::R2, threshold: 200 },
+        ];
+        let tr: Vec<&TriggerKind> = t.iter().collect();
+        let a = [true, true];
+        let mut e = Evaluator::default();
+        let mut p = PadState::default();
+        e.update(&tr, &a, &p, 0);
+        p.ry = 100; // poco inclinado
+        assert!(e.update(&tr, &a, &p, 5).is_empty());
+        p.ry = 0;
+        assert_eq!(e.update(&tr, &a, &p, 10), vec![TrigEvent::Fire(0)]);
+        p.ry = 128;
+        assert_eq!(e.update(&tr, &a, &p, 20), vec![TrigEvent::End(0)]);
+        p.r2 = 210;
+        assert_eq!(e.update(&tr, &a, &p, 30), vec![TrigEvent::Fire(1)]);
+        p.r2 = 195; // dentro de la histeresis
+        assert!(e.update(&tr, &a, &p, 40).is_empty());
+        p.r2 = 100;
+        assert_eq!(e.update(&tr, &a, &p, 50), vec![TrigEvent::End(1)]);
+    }
+
+    #[derive(Default)]
+    struct Rec(Vec<String>);
+    impl Sink for Rec {
+        fn key(&mut self, k: Key, down: bool) {
+            self.0.push(format!("{}{}", k.name(), if down { "v" } else { "^" }));
+        }
+        fn mouse_button(&mut self, b: MouseButton, down: bool) {
+            self.0.push(format!("{:?}{}", b, if down { "v" } else { "^" }));
+        }
+        fn mouse_move(&mut self, dx: i32, dy: i32) {
+            self.0.push(format!("move{dx},{dy}"));
+        }
+        fn wheel(&mut self, d: i32) {
+            self.0.push(format!("wheel{d}"));
+        }
+    }
+
+    fn step(delay_ms: u32, action: Action) -> Step {
+        Step { delay_ms, action }
+    }
+
+    #[test]
+    fn runs_steps_in_order() {
+        let steps = vec![
+            step(0, Action::KeyTap { key: Key(0x41), hold_ms: 5 }),
+            step(5, Action::KeyDown { key: Key(0xA0) }),
+            step(0, Action::MouseClick { button: MouseButton::Left, hold_ms: 1 }),
+            step(0, Action::KeyUp { key: Key(0xA0) }),
+            step(0, Action::MouseMove { dx: 3, dy: -2 }),
+            step(0, Action::Wheel { delta: 120 }),
+        ];
+        let mut rec = Rec::default();
+        let flags = RunFlags::default();
+        let t = Instant::now();
+        run_steps(&mut rec, &steps, false, &flags);
+        assert!(t.elapsed() >= Duration::from_millis(10));
+        assert_eq!(
+            rec.0,
+            vec!["Av", "A^", "ShiftIzqv", "Leftv", "Left^", "ShiftIzq^", "move3,-2", "wheel120"]
+        );
+        assert!(flags.done.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn cancel_releases_held_keys() {
+        let steps = vec![
+            step(0, Action::KeyDown { key: Key(0x57) }),
+            step(0, Action::MouseDown { button: MouseButton::Right }),
+            step(10_000, Action::KeyUp { key: Key(0x57) }),
+        ];
+        let flags = RunFlags::default();
+        let f = flags.clone();
+        let h = std::thread::spawn(move || {
+            let mut rec = Rec::default();
+            run_steps(&mut rec, &steps, false, &f);
+            rec.0
+        });
+        std::thread::sleep(Duration::from_millis(30));
+        flags.cancel.store(true, Ordering::Relaxed);
+        let log = h.join().unwrap();
+        assert_eq!(log, vec!["Wv", "Rightv", "W^", "Right^"]);
+    }
+
+    #[test]
+    fn loop_stops_gracefully() {
+        let steps = vec![step(5, Action::KeyTap { key: Key(0x31), hold_ms: 1 })];
+        let flags = RunFlags::default();
+        let f = flags.clone();
+        let h = std::thread::spawn(move || {
+            let mut rec = Rec::default();
+            run_steps(&mut rec, &steps, true, &f);
+            rec.0
+        });
+        std::thread::sleep(Duration::from_millis(40));
+        flags.stop_loop.store(true, Ordering::Relaxed);
+        let log = h.join().unwrap();
+        assert!(log.len() >= 4 && log.len() % 2 == 0, "{log:?}");
+    }
+
+    #[test]
+    fn activity_by_game_mode() {
+        let mut s = EngineScript {
+            key: "g/s".into(),
+            script: Script { enabled: true, ..Default::default() },
+            game_mode: GameMode::Foreground,
+            game_exe: "GTA5.exe".into(),
+        };
+        assert!(script_is_active(&s, true, false, "gta5.exe"));
+        assert!(!script_is_active(&s, true, false, "notepad.exe"));
+        assert!(!script_is_active(&s, false, false, "gta5.exe"));
+        assert!(!script_is_active(&s, true, true, "gta5.exe"));
+        s.game_mode = GameMode::Always;
+        assert!(script_is_active(&s, true, false, "notepad.exe"));
+        s.game_mode = GameMode::Off;
+        assert!(!script_is_active(&s, true, false, "gta5.exe"));
+        s.game_mode = GameMode::Always;
+        s.script.enabled = false;
+        assert!(!script_is_active(&s, true, false, "x"));
+    }
+}

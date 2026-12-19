@@ -1,4 +1,5 @@
 #![allow(dead_code)]
+mod engine;
 mod hid;
 mod keys;
 mod output;
