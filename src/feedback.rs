@@ -72,7 +72,7 @@ impl Feedback {
         let low_battery = s.battery && battery.is_some_and(|b| b < LOW_BATTERY);
         let flashing = s.flash && now_ms < self.flash_until;
         let light = if low_battery {
-            Some(if (now_ms / BLINK_MS) % 2 == 0 {
+            Some(if (now_ms / BLINK_MS).is_multiple_of(2) {
                 [255, 0, 0]
             } else {
                 [40, 0, 0]

@@ -351,23 +351,25 @@ impl Rng {
     }
 }
 
-/// Duracion aproximada de una vuelta (sin contar repeticiones).
+/// Duracion aproximada de una vuelta, contando los pasos "Repetir".
 pub fn steps_duration(steps: &[Step]) -> u64 {
-    steps
-        .iter()
-        .map(|s| {
-            s.delay_ms as u64
-                + match &s.action {
-                    Action::KeyTap { hold_ms, .. } | Action::MouseClick { hold_ms, .. } => {
-                        *hold_ms as u64
-                    }
-                    Action::Text { text, interval_ms } => {
-                        text.chars().count().saturating_sub(1) as u64 * *interval_ms as u64
-                    }
-                    _ => 0,
-                }
-        })
-        .sum()
+    // Tiempo que aporta cada paso (un "Repetir" suma las vueltas extra de su bloque).
+    let mut each: Vec<u64> = Vec::with_capacity(steps.len());
+    for (i, s) in steps.iter().enumerate() {
+        let extra = match &s.action {
+            Action::KeyTap { hold_ms, .. } | Action::MouseClick { hold_ms, .. } => *hold_ms as u64,
+            Action::Text { text, interval_ms } => {
+                text.chars().count().saturating_sub(1) as u64 * *interval_ms as u64
+            }
+            Action::Repeat { steps: n, times } => {
+                let block: u64 = each[i.saturating_sub(*n as usize)..i].iter().sum();
+                block.saturating_mul(times.saturating_sub(1) as u64)
+            }
+            _ => 0,
+        };
+        each.push(s.delay_ms as u64 + extra);
+    }
+    each.iter().sum()
 }
 
 /// Ejecuta los pasos (una vez o en bucle) y al final suelta todo lo que haya quedado presionado.
@@ -1375,6 +1377,17 @@ mod tests {
         // A media inclinacion la curva cuadratica da menos de la mitad.
         let (vx, _) = stick_velocity(0.55, 0.0, &cfg);
         assert!(vx > 200.0 && vx < 300.0, "{vx}");
+    }
+
+    #[test]
+    fn duration_counts_repeats() {
+        let steps = vec![
+            step(10, Action::Wait),
+            step(10, Action::Wait),
+            step(0, Action::Repeat { steps: 2, times: 3 }),
+            step(5, Action::Wait),
+        ];
+        assert_eq!(steps_duration(&steps), 10 + 10 + 2 * 20 + 5);
     }
 
     #[test]
