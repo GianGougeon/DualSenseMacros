@@ -2,7 +2,7 @@
 
 import { CheckBox, ComboBox, LineEdit, ScrollView, Slider, Switch } from "std-widgets.slint";
 import { App, StepRow, Theme } from "state.slint";
-import { ActionButton, Badge, Card, Icon, IconButton, IndexCombo, NumField, PulseDot, SectionTitle, Segmented } from "widgets.slint";
+import { ActionButton, Badge, Card, Icon, IconButton, IndexCombo, NumField, TextField, PulseDot, SectionTitle, Segmented } from "widgets.slint";
 import { Controller, DirPicker, TriggerBar } from "controller.slint";
 
 component Label inherits Text {
@@ -443,25 +443,29 @@ component StepView inherits Rectangle {
                 color: Theme.accent.brighter(0.4);
             }
         }
-        Icon {
-            text: "\u{E823}";
-            font-size: 13px;
-            color: Theme.text-faint;
-        }
         NumField {
             y: (parent.height - self.height) / 2;
-            width: 108px;
+            width: 100px;
             maximum: 600000;
             step: 10;
             unit: "ms";
             source: root.info.delay;
             edited(v) => { App.step-delay(root.index, v); }
         }
+        NumField {
+            y: (parent.height - self.height) / 2;
+            width: 82px;
+            maximum: 10000;
+            step: 5;
+            unit: "+/-";
+            source: root.info.jitter;
+            edited(v) => { App.step-jitter(root.index, v); }
+        }
         IndexCombo {
             y: (parent.height - self.height) / 2;
             height: 32px;
-            width: 160px;
-            model: ["Tecla (pulsar)", "Tecla abajo", "Tecla arriba", "Clic raton", "Raton abajo", "Raton arriba", "Mover raton", "Rueda", "Esperar"];
+            width: 150px;
+            model: ["Tecla (pulsar)", "Tecla abajo", "Tecla arriba", "Clic raton", "Raton abajo", "Raton arriba", "Mover raton", "Rueda", "Esperar", "Escribir texto", "Repetir"];
             source: root.info.kind;
             picked(k) => { App.step-kind(root.index, k); }
         }
@@ -538,6 +542,52 @@ component StepView inherits Rectangle {
             Label { text: "120 = una muesca arriba"; }
         }
         if root.info.kind == 8 : Label { text: "solo espera"; }
+        if root.info.kind == 9 : HorizontalLayout {
+            spacing: 6px;
+            horizontal-stretch: 1;
+            TextField {
+                y: (parent.height - self.height) / 2;
+                height: 32px;
+                horizontal-stretch: 1;
+                min-width: 120px;
+                placeholder: "Texto a escribir";
+                source: root.info.text;
+                edited(t) => { App.step-text(root.index, t); }
+            }
+            NumField {
+                y: (parent.height - self.height) / 2;
+                width: 96px;
+                maximum: 2000;
+                step: 5;
+                unit: "ms/letra";
+                source: root.info.interval;
+                edited(v) => { App.step-interval(root.index, v); }
+            }
+        }
+        if root.info.kind == 10 : HorizontalLayout {
+            spacing: 6px;
+            alignment: start;
+            Label { text: "los"; }
+            NumField {
+                y: (parent.height - self.height) / 2;
+                width: 86px;
+                minimum: 1;
+                maximum: 999;
+                unit: "pasos";
+                source: root.info.rsteps;
+                edited(v) => { App.step-rsteps(root.index, v); }
+            }
+            Label { text: "anteriores,"; }
+            NumField {
+                y: (parent.height - self.height) / 2;
+                width: 86px;
+                minimum: 1;
+                maximum: 100000;
+                unit: "veces";
+                source: root.info.rtimes;
+                edited(v) => { App.step-rtimes(root.index, v); }
+            }
+        }
         Rectangle { horizontal-stretch: 1; }
         HorizontalLayout {
             spacing: 2px;
@@ -616,6 +666,8 @@ component StepsCard inherits Card {
             ActionButton { icon: "\u{E823}"; text: "Espera"; clicked => { App.add-step(8); } }
             ActionButton { icon: "\u{E7C2}"; text: "Mover raton"; clicked => { App.add-step(6); } }
             ActionButton { icon: "\u{E74A}"; text: "Rueda"; clicked => { App.add-step(7); } }
+            ActionButton { icon: "\u{E8D2}"; text: "Texto"; clicked => { App.add-step(9); } }
+            ActionButton { icon: "\u{E8EE}"; text: "Repetir"; clicked => { App.add-step(10); } }
             Rectangle { width: 12px; }
             if App.steps.length > 0 : ActionButton {
                 icon: "\u{E894}";

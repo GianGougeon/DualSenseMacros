@@ -1,6 +1,6 @@
 // Piezas reutilizables con transiciones suaves.
 
-import { ComboBox } from "std-widgets.slint";
+import { ComboBox, LineEdit } from "std-widgets.slint";
 import { Theme } from "state.slint";
 
 // Glifo de "Segoe Fluent Icons".
@@ -316,5 +316,20 @@ export component IndexCombo inherits HorizontalLayout {
         model: root.model;
         current-index: root.source;
         selected => { root.picked(self.current-index); }
+    }
+}
+
+// Campo de texto que se vuelve a sincronizar con el origen cuando no se esta editando.
+export component TextField inherits HorizontalLayout {
+    in property <string> source;
+    in property <string> placeholder;
+    callback edited(string);
+    changed source => {
+        if (!le.has-focus) { le.text = root.source; }
+    }
+    le := LineEdit {
+        text: root.source;
+        placeholder-text: root.placeholder;
+        edited(t) => { root.edited(t); }
     }
 }

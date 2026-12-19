@@ -14,7 +14,7 @@ export struct TreeRow {
 }
 
 // kind: 0 tecla, 1 tecla abajo, 2 tecla arriba, 3 clic, 4 raton abajo,
-// 5 raton arriba, 6 mover raton, 7 rueda, 8 esperar
+// 5 raton arriba, 6 mover raton, 7 rueda, 8 esperar, 9 escribir texto, 10 repetir
 export struct StepRow {
     kind: int,
     delay: int,
@@ -25,6 +25,11 @@ export struct StepRow {
     dy: int,
     delta: int,
     capturing: bool,
+    text: string,
+    interval: int,
+    rsteps: int,
+    rtimes: int,
+    jitter: int,
 }
 
 export struct MapRow {
@@ -205,6 +210,11 @@ export global App {
     callback step-dx(int, int);
     callback step-dy(int, int);
     callback step-delta(int, int);
+    callback step-text(int, string);
+    callback step-interval(int, int);
+    callback step-rsteps(int, int);
+    callback step-rtimes(int, int);
+    callback step-jitter(int, int);
     callback step-move(int, int);
     callback step-dup(int);
     callback step-remove(int);

@@ -21,6 +21,7 @@ pub fn timed_to_steps(events: &[(u64, Action)]) -> Vec<Step> {
         let delay = last_t.map(|l| t.saturating_sub(l)).unwrap_or(0) as u32;
         last_t = Some(*t);
         steps.push(Step {
+            jitter_ms: 0,
             delay_ms: delay,
             action: a.clone(),
         });
@@ -50,6 +51,7 @@ fn compress(steps: Vec<Step>) -> Vec<Step> {
             };
             if let Some(action) = merged {
                 out.push(Step {
+                    jitter_ms: 0,
                     delay_ms: steps[i].delay_ms,
                     action,
                 });
@@ -533,6 +535,7 @@ mod tests {
             steps,
             vec![
                 Step {
+                    jitter_ms: 0,
                     delay_ms: 0,
                     action: Action::KeyTap {
                         key: Key(0x20),
@@ -540,6 +543,7 @@ mod tests {
                     }
                 },
                 Step {
+                    jitter_ms: 0,
                     delay_ms: 220,
                     action: Action::MouseClick {
                         button: MouseButton::Left,
@@ -559,6 +563,7 @@ mod tests {
         assert_eq!(
             steps,
             vec![Step {
+                jitter_ms: 0,
                 delay_ms: 0,
                 action: Action::KeyTap {
                     key: Key(0x41),
@@ -593,6 +598,7 @@ mod tests {
             steps,
             vec![
                 Step {
+                    jitter_ms: 0,
                     delay_ms: 0,
                     action: Action::KeyTap {
                         key: Key(0x57),
@@ -600,6 +606,7 @@ mod tests {
                     }
                 },
                 Step {
+                    jitter_ms: 0,
                     delay_ms: 50,
                     action: Action::KeyTap {
                         key: Key(0xA0),

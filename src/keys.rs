@@ -53,6 +53,13 @@ const NAMED: &[(&str, u16)] = &[
     ("]", 0xDD),
     ("'", 0xDE),
     ("<>", 0xE2),
+    ("Silencio", 0xAD),
+    ("VolumenAbajo", 0xAE),
+    ("VolumenArriba", 0xAF),
+    ("Siguiente", 0xB0),
+    ("Anterior", 0xB1),
+    ("DetenerMedia", 0xB2),
+    ("PlayPausa", 0xB3),
     // Genericos (los hooks suelen dar las versiones izq/der).
     ("Shift", 0x10),
     ("Ctrl", 0x11),
@@ -62,7 +69,7 @@ const NAMED: &[(&str, u16)] = &[
 /// Teclas que llevan el flag "extendido" al enviarse por scancode.
 const EXTENDED: &[u16] = &[
     0xA3, 0xA5, 0x5B, 0x5C, 0x5D, 0x25, 0x26, 0x27, 0x28, 0x2D, 0x2E, 0x24, 0x23, 0x21, 0x22, 0x90,
-    0x6F, 0x2C,
+    0x6F, 0x2C, 0xAD, 0xAE, 0xAF, 0xB0, 0xB1, 0xB2, 0xB3,
 ];
 
 impl Key {
@@ -157,6 +164,8 @@ mod tests {
         assert_eq!(Key(0xFF).name(), "VK255");
         assert_eq!(Key::from_name("VK255"), Some(Key(0xFF)));
         assert_eq!(Key::from_name("NoExiste"), None);
+        assert_eq!(Key::from_name("PlayPausa"), Some(Key(0xB3)));
+        assert!(Key(0xAF).is_extended());
     }
 
     #[test]

@@ -48,6 +48,40 @@ fn send(inputs: &[INPUT]) {
     }
 }
 
+/// Escribe un caracter cualquiera (unicode). Salto de linea y tab se mandan como teclas.
+pub fn unicode_char(c: char) {
+    match c {
+        '\n' => return tap_vk(0x0D),
+        '\t' => return tap_vk(0x09),
+        '\r' => return,
+        _ => {}
+    }
+    let mut buf = [0u16; 2];
+    let mut inputs = Vec::with_capacity(4);
+    for &unit in c.encode_utf16(&mut buf).iter() {
+        for up in [false, true] {
+            inputs.push(INPUT {
+                r#type: INPUT_KEYBOARD,
+                Anonymous: INPUT_0 {
+                    ki: KEYBDINPUT {
+                        wVk: 0,
+                        wScan: unit,
+                        dwFlags: KEYEVENTF_UNICODE | if up { KEYEVENTF_KEYUP } else { 0 },
+                        time: 0,
+                        dwExtraInfo: OUR_EXTRA_INFO,
+                    },
+                },
+            });
+        }
+    }
+    send(&inputs);
+}
+
+fn tap_vk(vk: u16) {
+    key(Key(vk), true);
+    key(Key(vk), false);
+}
+
 /// Presiona o suelta una tecla.
 pub fn key(k: Key, down: bool) {
     let sc = unsafe { MapVirtualKeyW(k.0 as u32, MAPVK_VK_TO_VSC_EX) };

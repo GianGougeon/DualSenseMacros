@@ -188,6 +188,7 @@ pub trait Sink {
     fn mouse_button(&mut self, b: MouseButton, down: bool);
     fn mouse_move(&mut self, dx: i32, dy: i32);
     fn wheel(&mut self, delta: i32);
+    fn text(&mut self, c: char);
 }
 
 pub struct RealSink;
@@ -205,6 +206,9 @@ impl Sink for RealSink {
     fn wheel(&mut self, delta: i32) {
         output::wheel(delta)
     }
+    fn text(&mut self, c: char) {
+        output::unicode_char(c)
+    }
 }
 
 /// Banderas de control de una ejecucion.
@@ -217,26 +221,72 @@ pub struct RunFlags {
     pub done: Arc<AtomicBool>,
 }
 
+/// Generador pseudoaleatorio chico (xorshift) para la variacion de tiempos.
+pub struct Rng(u64);
+
+impl Rng {
+    pub fn seeded() -> Self {
+        let t = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(0x9E37_79B9);
+        Rng(t | 1)
+    }
+
+    pub fn next(&mut self) -> u64 {
+        let mut x = self.0;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.0 = x;
+        x
+    }
+
+    /// Espera con variacion: `base` +/- hasta `jitter` (nunca negativa).
+    pub fn jittered(&mut self, base: u32, jitter: u32) -> u64 {
+        if jitter == 0 {
+            return base as u64;
+        }
+        let span = 2 * jitter as u64 + 1;
+        let off = (self.next() % span) as i64 - jitter as i64;
+        (base as i64 + off).max(0) as u64
+    }
+}
+
+/// Duracion aproximada de una vuelta (sin contar repeticiones).
+pub fn steps_duration(steps: &[Step]) -> u64 {
+    steps
+        .iter()
+        .map(|s| {
+            s.delay_ms as u64
+                + match &s.action {
+                    Action::KeyTap { hold_ms, .. } | Action::MouseClick { hold_ms, .. } => {
+                        *hold_ms as u64
+                    }
+                    Action::Text { text, interval_ms } => {
+                        text.chars().count().saturating_sub(1) as u64 * *interval_ms as u64
+                    }
+                    _ => 0,
+                }
+        })
+        .sum()
+}
+
 /// Ejecuta los pasos (una vez o en bucle) y al final suelta todo lo que haya quedado presionado.
 pub fn run_steps<S: Sink>(sink: &mut S, steps: &[Step], looped: bool, flags: &RunFlags) {
     let cancel = &*flags.cancel;
     let mut keys: Vec<Key> = Vec::new();
     let mut buttons: Vec<MouseButton> = Vec::new();
-    let total: u64 = steps
-        .iter()
-        .map(|s| {
-            s.delay_ms as u64
-                + match s.action {
-                    Action::KeyTap { hold_ms, .. } | Action::MouseClick { hold_ms, .. } => {
-                        hold_ms as u64
-                    }
-                    _ => 0,
-                }
-        })
-        .sum();
+    let mut rng = Rng::seeded();
+    let total = steps_duration(steps);
     'outer: loop {
-        for step in steps {
-            if !output::precise_sleep(Duration::from_millis(step.delay_ms as u64), cancel) {
+        // Vueltas que le quedan a cada paso "Repetir" (por indice).
+        let mut repeats: HashMap<usize, u32> = HashMap::new();
+        let mut i = 0;
+        while i < steps.len() {
+            let step = &steps[i];
+            let wait = rng.jittered(step.delay_ms, step.jitter_ms);
+            if !output::precise_sleep(Duration::from_millis(wait), cancel) {
                 break 'outer;
             }
             match &step.action {
@@ -281,7 +331,33 @@ pub fn run_steps<S: Sink>(sink: &mut S, steps: &[Step], looped: bool, flags: &Ru
                 Action::MouseMove { dx, dy } => sink.mouse_move(*dx, *dy),
                 Action::Wheel { delta } => sink.wheel(*delta),
                 Action::Wait => {}
+                Action::Text { text, interval_ms } => {
+                    for (n, c) in text.chars().enumerate() {
+                        if n > 0
+                            && !output::precise_sleep(
+                                Duration::from_millis(*interval_ms as u64),
+                                cancel,
+                            )
+                        {
+                            break 'outer;
+                        }
+                        sink.text(c);
+                    }
+                }
+                Action::Repeat { steps: n, times } => {
+                    let left = repeats.entry(i).or_insert(times.saturating_sub(1));
+                    let back = (*n as usize).min(i);
+                    if *left > 0 && back > 0 {
+                        *left -= 1;
+                        // Las repeticiones de adentro vuelven a empezar en cada vuelta.
+                        repeats.retain(|k, _| *k >= i || *k < i - back);
+                        i -= back;
+                        continue;
+                    }
+                    repeats.remove(&i);
+                }
             }
+            i += 1;
         }
         if !looped || cancel.load(Ordering::Relaxed) || flags.stop_loop.load(Ordering::Relaxed) {
             break;
@@ -409,6 +485,12 @@ impl<S: Sink> Sink for LogSink<S> {
             s.wheel(delta);
         }
         self.log(format!("Rueda {delta}"));
+    }
+    fn text(&mut self, c: char) {
+        if let Some(s) = &mut self.inner {
+            s.text(c);
+        }
+        self.log(format!("Escribe '{c}'"));
     }
 }
 
@@ -899,10 +981,93 @@ mod tests {
         fn wheel(&mut self, d: i32) {
             self.0.push(format!("wheel{d}"));
         }
+        fn text(&mut self, c: char) {
+            self.0.push(format!("'{c}'"));
+        }
+    }
+
+    fn tap(k: u16) -> Step {
+        step(
+            0,
+            Action::KeyTap {
+                key: Key(k),
+                hold_ms: 0,
+            },
+        )
+    }
+
+    fn run(steps: &[Step]) -> Vec<String> {
+        let mut rec = Rec::default();
+        run_steps(&mut rec, steps, false, &RunFlags::default());
+        rec.0
+    }
+
+    #[test]
+    fn writes_text() {
+        let steps = vec![step(
+            0,
+            Action::Text {
+                text: "hé!".into(),
+                interval_ms: 0,
+            },
+        )];
+        assert_eq!(run(&steps), vec!["'h'", "'é'", "'!'"]);
+    }
+
+    #[test]
+    fn repeat_block() {
+        // A, B, repetir los 2 anteriores 3 veces en total, C
+        let steps = vec![
+            tap(0x41),
+            tap(0x42),
+            step(0, Action::Repeat { steps: 2, times: 3 }),
+            tap(0x43),
+        ];
+        let downs: Vec<String> = run(&steps)
+            .into_iter()
+            .filter(|e| e.ends_with('v'))
+            .collect();
+        assert_eq!(downs, vec!["Av", "Bv", "Av", "Bv", "Av", "Bv", "Cv"]);
+    }
+
+    #[test]
+    fn nested_repeat_restarts() {
+        // A, repetir A 2 veces, B, repetir los 3 anteriores 2 veces -> (A A B) x2
+        let steps = vec![
+            tap(0x41),
+            step(0, Action::Repeat { steps: 1, times: 2 }),
+            tap(0x42),
+            step(0, Action::Repeat { steps: 3, times: 2 }),
+        ];
+        let downs: Vec<String> = run(&steps)
+            .into_iter()
+            .filter(|e| e.ends_with('v'))
+            .collect();
+        assert_eq!(downs, vec!["Av", "Av", "Bv", "Av", "Av", "Bv"]);
+    }
+
+    #[test]
+    fn jitter_stays_in_range() {
+        let mut r = Rng::seeded();
+        let mut seen_low = false;
+        let mut seen_high = false;
+        for _ in 0..2000 {
+            let v = r.jittered(100, 20);
+            assert!((80..=120).contains(&v), "{v}");
+            seen_low |= v < 90;
+            seen_high |= v > 110;
+        }
+        assert!(seen_low && seen_high);
+        assert_eq!(r.jittered(5, 0), 5);
+        assert!(r.jittered(3, 50) <= 53);
     }
 
     fn step(delay_ms: u32, action: Action) -> Step {
-        Step { delay_ms, action }
+        Step {
+            delay_ms,
+            jitter_ms: 0,
+            action,
+        }
     }
 
     #[test]

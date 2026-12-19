@@ -22,12 +22,43 @@ pub enum GameMode {
     Off,
 }
 
+fn is_zero(v: &u32) -> bool {
+    *v == 0
+}
+
+/// Usar un stick como raton mientras el juego esta activo.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StickMouse {
+    pub enabled: bool,
+    pub stick: Stick,
+    /// Pixeles por segundo con el stick a fondo.
+    pub speed: f32,
+    /// Zona muerta (0..1) donde no se mueve.
+    pub deadzone: f32,
+    /// Exponente de la curva: 1 lineal, 2 suave, 3 muy suave.
+    pub curve: f32,
+}
+
+impl Default for StickMouse {
+    fn default() -> Self {
+        StickMouse {
+            enabled: false,
+            stick: Stick::Right,
+            speed: 1200.0,
+            deadzone: 0.12,
+            curve: 2.0,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct GameConfig {
     /// Nombre del ejecutable, ej. "GTA5.exe".
     pub exe: String,
     pub mode: GameMode,
+    pub stick_mouse: StickMouse,
 }
 
 /// Que hace que se dispare un script.
@@ -130,6 +161,16 @@ pub enum Action {
     },
     /// Solo espera (usa la espera del paso).
     Wait,
+    /// Escribe un texto letra por letra (sirve para cualquier idioma y simbolo).
+    Text {
+        text: String,
+        interval_ms: u32,
+    },
+    /// Repite los `steps` pasos anteriores hasta completar `times` vueltas en total.
+    Repeat {
+        steps: u32,
+        times: u32,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -137,6 +178,9 @@ pub struct Step {
     /// Espera antes de ejecutar la accion.
     #[serde(default)]
     pub delay_ms: u32,
+    /// Variacion aleatoria de la espera (+/- ms) para que parezca mas humano.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub jitter_ms: u32,
     pub action: Action,
 }
 
@@ -416,9 +460,11 @@ impl Library {
             &GameConfig {
                 exe: "GTA5.exe".into(),
                 mode: GameMode::Foreground,
+                ..Default::default()
             },
         )?;
         let tap = |c: char, delay| Step {
+            jitter_ms: 0,
             delay_ms: delay,
             action: Action::KeyTap {
                 key: Key(c as u16),
@@ -476,10 +522,12 @@ mod tests {
             cancel_on_release: true,
             steps: vec![
                 Step {
+                    jitter_ms: 0,
                     delay_ms: 0,
                     action: Action::KeyDown { key: Key(0x57) },
                 },
                 Step {
+                    jitter_ms: 0,
                     delay_ms: 250,
                     action: Action::MouseClick {
                         button: MouseButton::Left,
@@ -487,6 +535,7 @@ mod tests {
                     },
                 },
                 Step {
+                    jitter_ms: 0,
                     delay_ms: 5,
                     action: Action::Wait,
                 },

@@ -270,6 +270,8 @@ fn action_kind(a: &Action) -> i32 {
         Action::MouseMove { .. } => 6,
         Action::Wheel { .. } => 7,
         Action::Wait => 8,
+        Action::Text { .. } => 9,
+        Action::Repeat { .. } => 10,
     }
 }
 
@@ -304,6 +306,11 @@ fn make_action(kind: i32, old: &Action) -> Action {
         5 => Action::MouseUp { button },
         6 => Action::MouseMove { dx: 0, dy: 0 },
         7 => Action::Wheel { delta: 120 },
+        9 => Action::Text {
+            text: String::new(),
+            interval_ms: 15,
+        },
+        10 => Action::Repeat { steps: 1, times: 2 },
         _ => Action::Wait,
     }
 }
@@ -318,6 +325,14 @@ fn step_row(step: &Step, capturing: bool) -> StepRow {
         Action::Wheel { delta } => (0, 0, 0, *delta),
         _ => (0, 0, 0, 0),
     };
+    let (text, interval) = match a {
+        Action::Text { text, interval_ms } => (text.clone(), *interval_ms as i32),
+        _ => (String::new(), 0),
+    };
+    let (rsteps, rtimes) = match a {
+        Action::Repeat { steps, times } => (*steps as i32, *times as i32),
+        _ => (0, 0),
+    };
     StepRow {
         kind: action_kind(a),
         delay: step.delay_ms as i32,
@@ -331,22 +346,16 @@ fn step_row(step: &Step, capturing: bool) -> StepRow {
         dy,
         delta,
         capturing,
+        text: ss(text),
+        interval,
+        rsteps,
+        rtimes,
+        jitter: step.jitter_ms as i32,
     }
 }
 
 fn total_ms(steps: &[Step]) -> u64 {
-    steps
-        .iter()
-        .map(|s| {
-            s.delay_ms as u64
-                + match s.action {
-                    Action::KeyTap { hold_ms, .. } | Action::MouseClick { hold_ms, .. } => {
-                        hold_ms as u64
-                    }
-                    _ => 0,
-                }
-        })
-        .sum()
+    engine::steps_duration(steps)
 }
 
 fn target_label(t: Target) -> String {
@@ -1371,6 +1380,7 @@ pub fn run(
         let action = make_action(kind, &Action::Wait);
         c.edit(|s| {
             s.steps.push(Step {
+                jitter_ms: 0,
                 delay_ms: 100,
                 action,
             })
@@ -1437,6 +1447,38 @@ pub fn run(
                 *delta = v;
             }
         });
+    });
+    on!(ui, ctl, on_step_text, |c, i, t| {
+        let t = t.to_string();
+        c.edit_step(i as usize, |st| {
+            if let Action::Text { text, .. } = &mut st.action {
+                *text = t;
+            }
+        });
+    });
+    on!(ui, ctl, on_step_interval, |c, i, v| {
+        c.edit_step(i as usize, |st| {
+            if let Action::Text { interval_ms, .. } = &mut st.action {
+                *interval_ms = v.max(0) as u32;
+            }
+        });
+    });
+    on!(ui, ctl, on_step_rsteps, |c, i, v| {
+        c.edit_step(i as usize, |st| {
+            if let Action::Repeat { steps, .. } = &mut st.action {
+                *steps = v.max(1) as u32;
+            }
+        });
+    });
+    on!(ui, ctl, on_step_rtimes, |c, i, v| {
+        c.edit_step(i as usize, |st| {
+            if let Action::Repeat { times, .. } = &mut st.action {
+                *times = v.max(1) as u32;
+            }
+        });
+    });
+    on!(ui, ctl, on_step_jitter, |c, i, v| {
+        c.edit_step(i as usize, |st| st.jitter_ms = v.max(0) as u32);
     });
     on!(ui, ctl, on_step_move, |c, i, dir| {
         let i = i as usize;
