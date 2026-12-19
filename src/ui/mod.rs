@@ -171,6 +171,18 @@ fn conflict_text(scripts: &[Script], si: usize) -> String {
     )
 }
 
+/// Colores de la barra de luz que se pueden elegir (mismo orden que `App.light-colors`).
+const LIGHT_PRESETS: [[u8; 3]; 8] = [
+    [0x3D, 0x7E, 0xFF],
+    [0x00, 0xC2, 0xFF],
+    [0x00, 0xD6, 0x8F],
+    [0xA3, 0xE6, 0x35],
+    [0xFF, 0xC8, 0x3D],
+    [0xFF, 0x7A, 0x1A],
+    [0xFF, 0x3B, 0x5C],
+    [0xC7, 0x7D, 0xFF],
+];
+
 /// Plantillas: titulo y descripcion (el orden coincide con `apply_template`).
 const TEMPLATES: [(&str, &str); 4] = [
     (
@@ -261,6 +273,13 @@ fn engine_settings(c: &crate::script::AppConfig) -> engine::EngineSettings {
     engine::EngineSettings {
         estop: c.estop_enabled,
         simulate: c.simulate,
+        feedback: crate::feedback::FeedbackSettings {
+            light: c.light_enabled,
+            flash: c.flash_on_fire,
+            rumble: c.rumble_feedback,
+            mute_led: c.mute_led_paused,
+            battery: c.battery_warning,
+        },
     }
 }
 
@@ -555,6 +574,36 @@ impl Ctl {
                 c.estop_enabled,
             ),
             row(
+                "light",
+                "Barra de luz por juego",
+                "La barra del mando toma el color del juego activo (o azul si no tiene).",
+                c.light_enabled,
+            ),
+            row(
+                "flash",
+                "Destello al disparar",
+                "La barra destella un instante cada vez que se ejecuta una macro.",
+                c.flash_on_fire,
+            ),
+            row(
+                "rumble",
+                "Vibracion de aviso",
+                "Una vibracion al encender un bucle y dos al apagarlo o en la parada de emergencia.",
+                c.rumble_feedback,
+            ),
+            row(
+                "mute_led",
+                "LED de mute en pausa",
+                "El LED del boton de mute se enciende mientras las macros estan en pausa.",
+                c.mute_led_paused,
+            ),
+            row(
+                "battery",
+                "Aviso de bateria baja",
+                "Por debajo del 15% la barra parpadea en rojo.",
+                c.battery_warning,
+            ),
+            row(
                 "close_to_tray",
                 "Cerrar a la bandeja",
                 "Al cerrar la ventana la app sigue funcionando junto al reloj. Para salir, usa Salir en el icono.",
@@ -574,6 +623,11 @@ impl Ctl {
         match id {
             "estop" => c.estop_enabled = on,
             "close_to_tray" => c.close_to_tray = on,
+            "light" => c.light_enabled = on,
+            "flash" => c.flash_on_fire = on,
+            "rumble" => c.rumble_feedback = on,
+            "mute_led" => c.mute_led_paused = on,
+            "battery" => c.battery_warning = on,
             "autostart" => {
                 let r = tray::set_autostart(on);
                 self.report(r);
@@ -795,6 +849,12 @@ impl Ctl {
             g.set_game_active_now(self.game_active(gi));
             let sm = &gm.config.stick_mouse;
             g.set_sm_on(sm.enabled);
+            g.set_game_light(
+                gm.config
+                    .light
+                    .and_then(|l| LIGHT_PRESETS.iter().position(|p| *p == l))
+                    .map_or(-1, |i| i as i32),
+            );
             g.set_sm_right(sm.stick == Stick::Right);
             g.set_sm_speed(sm.speed.round() as i32);
             g.set_sm_dead((sm.deadzone * 100.0).round() as i32);
@@ -1391,6 +1451,13 @@ pub fn run(
             c.report(r);
             c.sync_engine();
         }
+    });
+    on!(ui, ctl, on_set_game_light, |c, i| {
+        c.edit_game(|g| {
+            g.light = usize::try_from(i)
+                .ok()
+                .and_then(|i| LIGHT_PRESETS.get(i).copied())
+        });
     });
     on!(ui, ctl, on_set_sm_on, |c, on| {
         c.edit_game(|g| g.stick_mouse.enabled = on);

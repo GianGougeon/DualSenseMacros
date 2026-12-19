@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod engine;
+mod feedback;
 mod foreground;
 mod hid;
 mod keys;
@@ -36,24 +37,28 @@ fn main() -> Result<(), slint::PlatformError> {
     let pad_rec: Arc<Mutex<Option<PadRecorder>>> = Arc::new(Mutex::new(None));
     let (tx, rx) = mpsc::channel::<EngineMsg>();
 
-    engine::spawn(rx, status.clone(), lib.config.macros_enabled);
+    let (out_tx, out_rx) = std::sync::mpsc::channel();
+    engine::spawn(rx, status.clone(), lib.config.macros_enabled, out_tx);
 
     {
         let shared = shared.clone();
         let pad_rec = pad_rec.clone();
         let tx = tx.clone();
-        hid::spawn(move |conn, state| {
-            let pad = state.unwrap_or_default();
-            {
-                let mut s = shared.lock().unwrap();
-                s.conn = conn;
-                s.pad = pad;
-            }
-            let _ = tx.send(EngineMsg::Pad(pad));
-            if let Some(r) = pad_rec.lock().unwrap().as_mut() {
-                r.feed(&pad);
-            }
-        });
+        hid::spawn(
+            move |conn, state| {
+                let pad = state.unwrap_or_default();
+                {
+                    let mut s = shared.lock().unwrap();
+                    s.conn = conn;
+                    s.pad = pad;
+                }
+                let _ = tx.send(EngineMsg::Pad(pad));
+                if let Some(r) = pad_rec.lock().unwrap().as_mut() {
+                    r.feed(&pad);
+                }
+            },
+            out_rx,
+        );
     }
 
     {

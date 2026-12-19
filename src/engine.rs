@@ -1,5 +1,7 @@
 //! Evalua disparadores y ejecuta secuencias en hilos.
 
+use crate::feedback::{Feedback, FeedbackSettings, DEFAULT_LIGHT};
+use crate::hid::OutputState;
 use crate::keys::Key;
 use crate::output::{self, MouseButton};
 use crate::pad::{Button, Buttons, PadState};
@@ -567,6 +569,8 @@ pub struct EngineSettings {
     pub estop: bool,
     /// No manda teclas: solo las anota en el registro.
     pub simulate: bool,
+    /// Usos de la luz y la vibracion del mando.
+    pub feedback: FeedbackSettings,
 }
 
 impl Default for EngineSettings {
@@ -574,6 +578,7 @@ impl Default for EngineSettings {
         EngineSettings {
             estop: true,
             simulate: false,
+            feedback: FeedbackSettings::default(),
         }
     }
 }
@@ -596,17 +601,18 @@ pub enum EngineMsg {
     /// Pausa los disparos (por ejemplo mientras se graba el mando).
     Paused(bool),
     Settings(EngineSettings),
-    /// Juegos que usan un stick como raton.
-    StickMice(Vec<GameStickMouse>),
+    /// Datos de cada juego: stick como raton y color de la barra de luz.
+    Games(Vec<GameInfo>),
     StopAll,
 }
 
 /// Configuracion de stick como raton de un juego, con lo necesario para saber si esta activo.
 #[derive(Clone, Debug)]
-pub struct GameStickMouse {
+pub struct GameInfo {
     pub game_mode: GameMode,
     pub game_exe: String,
     pub cfg: StickMouse,
+    pub light: Option<[u8; 3]>,
 }
 
 fn game_is_active(mode: GameMode, exe: &str, enabled: bool, paused: bool, fg_exe: &str) -> bool {
@@ -659,14 +665,36 @@ pub fn script_is_active(s: &EngineScript, enabled: bool, paused: bool, fg_exe: &
         }
 }
 
-pub fn spawn(rx: Receiver<EngineMsg>, status: Arc<Mutex<EngineStatus>>, enabled: bool) {
+pub fn spawn(
+    rx: Receiver<EngineMsg>,
+    status: Arc<Mutex<EngineStatus>>,
+    enabled: bool,
+    out: Sender<OutputState>,
+) {
     std::thread::Builder::new()
         .name("motor".into())
-        .spawn(move || engine_loop(rx, status, enabled))
+        .spawn(move || engine_loop(rx, status, enabled, out))
         .expect("no se pudo crear el hilo del motor");
 }
 
-fn engine_loop(rx: Receiver<EngineMsg>, status: Arc<Mutex<EngineStatus>>, mut enabled: bool) {
+/// Color de la barra: el del juego activo al frente, si no el de uno "siempre activo".
+fn game_light(games: &[GameInfo], enabled: bool, paused: bool, fg: &str) -> [u8; 3] {
+    let active = |g: &&GameInfo| game_is_active(g.game_mode, &g.game_exe, enabled, paused, fg);
+    games
+        .iter()
+        .filter(active)
+        .filter(|g| g.light.is_some())
+        .max_by_key(|g| g.game_mode == GameMode::Foreground)
+        .and_then(|g| g.light)
+        .unwrap_or(DEFAULT_LIGHT)
+}
+
+fn engine_loop(
+    rx: Receiver<EngineMsg>,
+    status: Arc<Mutex<EngineStatus>>,
+    mut enabled: bool,
+    out: Sender<OutputState>,
+) {
     output::init_timer();
     let start = Instant::now();
     let mut scripts: Vec<EngineScript> = Vec::new();
@@ -677,9 +705,11 @@ fn engine_loop(rx: Receiver<EngineMsg>, status: Arc<Mutex<EngineStatus>>, mut en
     let mut settings = EngineSettings::default();
     let mut estop = EstopDetector::default();
     let mut runs: HashMap<String, RunFlags> = HashMap::new();
-    let mut mice: Vec<GameStickMouse> = Vec::new();
+    let mut mice: Vec<GameInfo> = Vec::new();
     let mut last_mouse = Instant::now();
     let mut acc = (0.0f32, 0.0f32);
+    let mut feedback = Feedback::default();
+    let mut last_out: Option<OutputState> = None;
 
     loop {
         let msg = rx.recv_timeout(Duration::from_millis(5));
@@ -694,7 +724,7 @@ fn engine_loop(rx: Receiver<EngineMsg>, status: Arc<Mutex<EngineStatus>>, mut en
             Ok(EngineMsg::Enabled(e)) => enabled = e,
             Ok(EngineMsg::Paused(p)) => paused = p,
             Ok(EngineMsg::Settings(s)) => settings = s,
-            Ok(EngineMsg::StickMice(m)) => mice = m,
+            Ok(EngineMsg::Games(m)) => mice = m,
             Ok(EngineMsg::StopAll) => {
                 for r in runs.values() {
                     r.cancel.store(true, Ordering::Relaxed);
@@ -713,6 +743,7 @@ fn engine_loop(rx: Receiver<EngineMsg>, status: Arc<Mutex<EngineStatus>>, mut en
                 st.estops += 1;
             }
             push_log(&status, "Mando", "Parada de emergencia".into());
+            feedback.pulse(now_ms, 2);
         }
 
         // Stick como raton: el primer juego activo que lo tenga encendido.
@@ -761,7 +792,15 @@ fn engine_loop(rx: Receiver<EngineMsg>, status: Arc<Mutex<EngineStatus>>, mut en
         let triggers: Vec<&TriggerKind> = scripts.iter().map(|s| &s.script.trigger).collect();
         for ev in eval.update(&triggers, &active, &pad, now_ms) {
             match ev {
-                TrigEvent::Fire(i) => on_fire(&scripts[i], &mut runs, &status, &settings),
+                TrigEvent::Fire(i) => match on_fire(&scripts[i], &mut runs, &status, &settings) {
+                    Fired::Started => feedback.flash(now_ms),
+                    Fired::LoopOn => {
+                        feedback.flash(now_ms);
+                        feedback.pulse(now_ms, 1);
+                    }
+                    Fired::LoopOff => feedback.pulse(now_ms, 2),
+                    Fired::Ignored => {}
+                },
                 TrigEvent::End(i) => on_end(&scripts[i], &runs),
             }
         }
@@ -770,7 +809,24 @@ fn engine_loop(rx: Receiver<EngineMsg>, status: Arc<Mutex<EngineStatus>>, mut en
         if let Ok(mut st) = status.lock() {
             st.running = runs.keys().cloned().collect();
         }
+
+        // Luz y vibracion del mando.
+        let base = game_light(&mice, enabled, paused, &fg);
+        let o = feedback.output(now_ms, base, !enabled, pad.battery, &settings.feedback);
+        if last_out != Some(o) {
+            let _ = out.send(o);
+            last_out = Some(o);
+        }
     }
+}
+
+/// Que paso al disparar un script (para la luz y la vibracion).
+#[derive(Debug, PartialEq, Eq)]
+enum Fired {
+    Started,
+    LoopOn,
+    LoopOff,
+    Ignored,
 }
 
 fn effective_mode(s: &Script) -> RunMode {
@@ -786,14 +842,15 @@ fn on_fire(
     runs: &mut HashMap<String, RunFlags>,
     status: &Arc<Mutex<EngineStatus>>,
     settings: &EngineSettings,
-) {
+) -> Fired {
     let mode = effective_mode(&s.script);
     if let Some(r) = runs.get(&s.key) {
         if !r.done.load(Ordering::Relaxed) {
             if mode == RunMode::Toggle {
                 r.cancel.store(true, Ordering::Relaxed);
+                return Fired::LoopOff;
             }
-            return;
+            return Fired::Ignored;
         }
     }
     let looped = mode != RunMode::Once;
@@ -806,6 +863,11 @@ fn on_fire(
         s.key.clone(),
         spawn_run(s.script.steps.clone(), looped, ctx),
     );
+    if mode == RunMode::Toggle {
+        Fired::LoopOn
+    } else {
+        Fired::Started
+    }
 }
 
 fn on_end(s: &EngineScript, runs: &HashMap<String, RunFlags>) {
@@ -835,14 +897,14 @@ pub fn send_scripts(tx: &Sender<EngineMsg>, lib: &crate::script::Library) {
     let mice = lib
         .games
         .iter()
-        .filter(|g| g.config.stick_mouse.enabled)
-        .map(|g| GameStickMouse {
+        .map(|g| GameInfo {
             game_mode: g.config.mode,
             game_exe: g.config.exe.clone(),
             cfg: g.config.stick_mouse,
+            light: g.config.light,
         })
         .collect();
-    let _ = tx.send(EngineMsg::StickMice(mice));
+    let _ = tx.send(EngineMsg::Games(mice));
 }
 
 #[cfg(test)]

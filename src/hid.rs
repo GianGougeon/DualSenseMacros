@@ -23,6 +23,89 @@ impl Connection {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Salida al mando: barra de luz, LED de mute y vibracion.
+// Formato tomado del driver hid-playstation de Linux.
+// ---------------------------------------------------------------------------
+
+/// Lo que se quiere mostrar en el mando. `None` = no tocar ese elemento.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct OutputState {
+    pub light: Option<[u8; 3]>,
+    /// 0 apagado, 1 encendido, 2 parpadeo.
+    pub mute_led: Option<u8>,
+    /// (motor derecho/agudo, motor izquierdo/grave).
+    pub rumble: Option<(u8, u8)>,
+}
+
+impl OutputState {
+    pub fn is_empty(&self) -> bool {
+        self.light.is_none() && self.mute_led.is_none() && self.rumble.is_none()
+    }
+}
+
+const USB_OUTPUT_LEN: usize = 48;
+const BT_OUTPUT_LEN: usize = 78;
+
+/// CRC32 (el mismo de zlib), que el mando exige en los reportes por Bluetooth.
+pub fn crc32(seed: u32, data: &[u8]) -> u32 {
+    let mut crc = !seed;
+    for &b in data {
+        crc ^= b as u32;
+        for _ in 0..8 {
+            crc = if crc & 1 != 0 {
+                (crc >> 1) ^ 0xEDB8_8320
+            } else {
+                crc >> 1
+            };
+        }
+    }
+    !crc
+}
+
+/// Llena el bloque comun de 47 bytes del reporte de salida.
+fn fill_common(c: &mut [u8], s: &OutputState) {
+    if let Some((right, left)) = s.rumble {
+        // Vibracion compatible (y la v2 de los firmwares nuevos).
+        c[0] |= 0x01 | 0x02;
+        c[38] |= 0x04;
+        c[2] = right;
+        c[3] = left;
+    }
+    if let Some(m) = s.mute_led {
+        c[1] |= 0x01;
+        c[8] = m;
+    }
+    if let Some([r, g, b]) = s.light {
+        c[1] |= 0x04;
+        c[44] = r;
+        c[45] = g;
+        c[46] = b;
+    }
+}
+
+/// Arma el reporte de salida para la conexion dada. `len` es el largo que pide Windows.
+pub fn build_output(conn: Connection, seq: u8, s: &OutputState, len: usize) -> Vec<u8> {
+    match conn {
+        Connection::Bluetooth => {
+            let mut r = vec![0u8; len.max(BT_OUTPUT_LEN)];
+            r[0] = 0x31;
+            r[1] = (seq & 0x0F) << 4;
+            r[2] = 0x10;
+            fill_common(&mut r[3..50], s);
+            let crc = crc32(crc32(0, &[0xA2]), &r[..BT_OUTPUT_LEN - 4]);
+            r[BT_OUTPUT_LEN - 4..BT_OUTPUT_LEN].copy_from_slice(&crc.to_le_bytes());
+            r
+        }
+        _ => {
+            let mut r = vec![0u8; len.max(USB_OUTPUT_LEN)];
+            r[0] = 0x02;
+            fill_common(&mut r[1..48], s);
+            r
+        }
+    }
+}
+
 /// Decodifica los tres bytes de botones del reporte completo/basico.
 fn decode_buttons(b0: u8, b1: u8, b2: u8) -> Buttons {
     let mut b = Buttons::default();
@@ -95,27 +178,47 @@ pub fn parse_report(buf: &[u8], conn: Connection) -> Option<PadState> {
 }
 
 /// Lanza el hilo lector. `on_update` recibe cada estado nuevo (o `None` al desconectarse).
-pub fn spawn<F>(mut on_update: F)
+/// Lo que llega por `output` se escribe al mando entre lectura y lectura.
+pub fn spawn<F>(mut on_update: F, output: std::sync::mpsc::Receiver<OutputState>)
 where
     F: FnMut(Connection, Option<PadState>) + Send + 'static,
 {
     std::thread::Builder::new()
         .name("hid".into())
-        .spawn(move || loop {
-            match win::open_dualsense() {
-                Some(dev) => {
-                    let conn = dev.conn;
-                    let mut buf = vec![0u8; dev.input_len.max(64)];
-                    while let Some(n) = dev.read(&mut buf) {
-                        if let Some(state) = parse_report(&buf[..n], conn) {
-                            on_update(conn, Some(state));
+        .spawn(move || {
+            // Lo ultimo pedido sigue valiendo al reconectar el mando.
+            let mut wanted = OutputState::default();
+            loop {
+                match win::open_dualsense() {
+                    Some(dev) => {
+                        let conn = dev.conn;
+                        let mut buf = vec![0u8; dev.input_len.max(64)];
+                        let mut written: Option<OutputState> = None;
+                        let mut seq = 0u8;
+                        while let Some(n) = dev.read(&mut buf) {
+                            if let Some(state) = parse_report(&buf[..n], conn) {
+                                on_update(conn, Some(state));
+                            }
+                            while let Ok(o) = output.try_recv() {
+                                wanted = o;
+                            }
+                            if written != Some(wanted) && !(written.is_none() && wanted.is_empty())
+                            {
+                                let report = build_output(conn, seq, &wanted, dev.output_len);
+                                seq = seq.wrapping_add(1);
+                                dev.write(&report, conn);
+                                written = Some(wanted);
+                            }
+                        }
+                        on_update(Connection::Disconnected, None);
+                    }
+                    None => {
+                        on_update(Connection::Disconnected, None);
+                        std::thread::sleep(std::time::Duration::from_millis(1000));
+                        while let Ok(o) = output.try_recv() {
+                            wanted = o;
                         }
                     }
-                    on_update(Connection::Disconnected, None);
-                }
-                None => {
-                    on_update(Connection::Disconnected, None);
-                    std::thread::sleep(std::time::Duration::from_millis(1000));
                 }
             }
         })
@@ -135,9 +238,33 @@ mod win {
         handle: HANDLE,
         pub conn: Connection,
         pub input_len: usize,
+        pub output_len: usize,
     }
 
     impl Device {
+        /// Escribe un reporte de salida. Si WriteFile no lo acepta, prueba con HidD_SetOutputReport.
+        pub fn write(&self, report: &[u8], conn: Connection) -> bool {
+            let mut written = 0u32;
+            let ok = unsafe {
+                WriteFile(
+                    self.handle,
+                    report.as_ptr(),
+                    report.len() as u32,
+                    &mut written,
+                    std::ptr::null_mut(),
+                )
+            };
+            if ok != 0 {
+                return true;
+            }
+            let exact = match conn {
+                Connection::Bluetooth => BT_OUTPUT_LEN,
+                _ => USB_OUTPUT_LEN,
+            }
+            .min(report.len());
+            unsafe { HidD_SetOutputReport(self.handle, report.as_ptr() as *const _, exact as u32) }
+        }
+
         pub fn read(&self, buf: &mut [u8]) -> Option<usize> {
             let mut read = 0u32;
             let ok = unsafe {
@@ -281,6 +408,7 @@ mod win {
                     continue;
                 }
                 let input_len = caps.InputReportByteLength as usize;
+                let output_len = caps.OutputReportByteLength as usize;
                 let conn = if input_len > 64 {
                     Connection::Bluetooth
                 } else {
@@ -296,6 +424,7 @@ mod win {
                     handle: h,
                     conn,
                     input_len,
+                    output_len,
                 });
             }
         }
@@ -364,6 +493,53 @@ mod tests {
             vec![Button::Triangle, Button::L3, Button::Down, Button::Right]
         );
         assert_eq!(s.l2, 255);
+    }
+
+    #[test]
+    fn crc32_matches_zlib() {
+        assert_eq!(crc32(0, b"123456789"), 0xCBF4_3926);
+        // Encadenar es lo mismo que calcular todo junto.
+        assert_eq!(crc32(crc32(0, b"1234"), b"56789"), 0xCBF4_3926);
+    }
+
+    #[test]
+    fn builds_usb_output() {
+        let s = OutputState {
+            light: Some([10, 20, 30]),
+            mute_led: Some(1),
+            rumble: Some((200, 100)),
+        };
+        let r = build_output(Connection::Usb, 0, &s, 48);
+        assert_eq!(r.len(), 48);
+        assert_eq!(r[0], 0x02);
+        assert_eq!(r[1], 0x03); // vibracion
+        assert_eq!(r[2], 0x05); // mute + barra de luz
+        assert_eq!((r[3], r[4]), (200, 100));
+        assert_eq!(r[9], 1);
+        assert_eq!(r[39], 0x04);
+        assert_eq!(&r[45..48], &[10, 20, 30]);
+        // Sin nada pedido no se marca ningun elemento.
+        let empty = build_output(Connection::Usb, 0, &OutputState::default(), 48);
+        assert!(empty[1..].iter().all(|b| *b == 0));
+    }
+
+    #[test]
+    fn builds_bt_output_with_crc() {
+        let s = OutputState {
+            light: Some([255, 0, 0]),
+            ..Default::default()
+        };
+        let r = build_output(Connection::Bluetooth, 3, &s, 78);
+        assert_eq!(r.len(), 78);
+        assert_eq!((r[0], r[1], r[2]), (0x31, 0x30, 0x10));
+        assert_eq!(r[4], 0x04);
+        assert_eq!(&r[47..50], &[255, 0, 0]);
+        let mut with_seed = vec![0xA2];
+        with_seed.extend_from_slice(&r[..74]);
+        assert_eq!(
+            u32::from_le_bytes([r[74], r[75], r[76], r[77]]),
+            crc32(0, &with_seed)
+        );
     }
 
     #[test]

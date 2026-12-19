@@ -128,6 +128,51 @@ component GameCard inherits Card {
             Rectangle { horizontal-stretch: 1; }
         }
         HorizontalLayout {
+            spacing: 8px;
+            Label { text: "Barra de luz:"; }
+            Rectangle { width: 4px; }
+            auto := Rectangle {
+                y: (parent.height - self.height) / 2;
+                width: 62px;
+                height: 26px;
+                border-radius: 13px;
+                background: App.game-light < 0 ? Theme.accent-soft : (auto-ta.has-hover ? Theme.card-hover : transparent);
+                border-width: 1px;
+                border-color: App.game-light < 0 ? Theme.accent : Theme.border;
+                animate background, border-color { duration: 140ms; }
+                auto-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { App.set-game-light(-1); }
+                }
+                Text {
+                    text: "Auto";
+                    font-size: 12px;
+                    color: App.game-light < 0 ? Theme.text : Theme.text-dim;
+                }
+            }
+            for c[i] in App.light-colors : Rectangle {
+                y: (parent.height - self.height) / 2;
+                width: 26px;
+                height: 26px;
+                border-radius: 13px;
+                border-width: App.game-light == i ? 2px : 0px;
+                border-color: Theme.text;
+                animate border-width { duration: 140ms; }
+                Rectangle {
+                    width: App.game-light == i ? 18px : (sw-ta.has-hover ? 22px : 20px);
+                    height: self.width;
+                    border-radius: self.width / 2;
+                    background: c;
+                    animate width { duration: 140ms; easing: ease-out; }
+                }
+                sw-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { App.set-game-light(i); }
+                }
+            }
+            Rectangle { horizontal-stretch: 1; }
+        }
+        HorizontalLayout {
             spacing: 12px;
             Switch {
                 text: "Stick como raton";

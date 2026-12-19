@@ -59,6 +59,9 @@ pub struct GameConfig {
     pub exe: String,
     pub mode: GameMode,
     pub stick_mouse: StickMouse,
+    /// Color de la barra de luz mientras el juego esta activo.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub light: Option<[u8; 3]>,
 }
 
 /// Que hace que se dispare un script.
@@ -234,6 +237,16 @@ pub struct AppConfig {
     pub simulate: bool,
     /// Cerrar la ventana la deja en la bandeja en vez de salir.
     pub close_to_tray: bool,
+    /// Barra de luz con el color del juego activo.
+    pub light_enabled: bool,
+    /// Destello de la barra al disparar una macro.
+    pub flash_on_fire: bool,
+    /// Vibracion al encender/apagar un bucle y en la parada de emergencia.
+    pub rumble_feedback: bool,
+    /// LED de mute encendido con las macros en pausa.
+    pub mute_led_paused: bool,
+    /// Barra roja intermitente con poca bateria.
+    pub battery_warning: bool,
 }
 
 impl Default for AppConfig {
@@ -244,6 +257,11 @@ impl Default for AppConfig {
             estop_enabled: true,
             simulate: false,
             close_to_tray: true,
+            light_enabled: true,
+            flash_on_fire: true,
+            rumble_feedback: true,
+            mute_led_paused: true,
+            battery_warning: true,
         }
     }
 }
