@@ -170,7 +170,22 @@ struct Ctl {
     /// Ultimo choque visto y el que se muestra (cuando aparecio, scripts).
     clash_seen: u64,
     clash: Option<(Instant, Vec<(usize, usize)>)>,
+    /// Versiones anteriores de scripts editados, para Ctrl+Z.
+    history: Vec<EditSnapshot>,
+    /// Texto del buscador de la barra lateral.
+    search: String,
 }
+
+/// Version anterior de un script (se encuentra por juego y archivo).
+struct EditSnapshot {
+    game: String,
+    script: Script,
+    at: Instant,
+}
+
+/// Cuantos cambios guarda Ctrl+Z y cuanto tiempo entre cambios se junta en uno.
+const HISTORY_CAP: usize = 50;
+const HISTORY_MERGE: Duration = Duration::from_millis(800);
 
 /// Nombres de los otros scripts activos del juego que usan el mismo disparador.
 fn conflicts(scripts: &[Script], si: usize) -> Vec<String> {
@@ -806,10 +821,69 @@ impl Ctl {
         let before = self.lib.games[gi].scripts[si].clone();
         f(&mut self.lib.games[gi].scripts[si]);
         if self.lib.games[gi].scripts[si] != before {
+            self.push_history(gi, before);
             let r = self.lib.save_script(gi, si);
             self.report(r);
             self.sync_engine();
         }
+    }
+
+    /// Guarda la version anterior de un script para Ctrl+Z. Los cambios seguidos
+    /// (escribir un numero, arrastrar) se juntan en uno solo.
+    fn push_history(&mut self, gi: usize, before: Script) {
+        let game = self.lib.games[gi].name.clone();
+        let now = Instant::now();
+        if let Some(last) = self.history.last_mut() {
+            if last.game == game
+                && last.script.file == before.file
+                && now.duration_since(last.at) < HISTORY_MERGE
+            {
+                last.at = now;
+                return;
+            }
+        }
+        self.history.push(EditSnapshot {
+            game,
+            script: before,
+            at: now,
+        });
+        if self.history.len() > HISTORY_CAP {
+            self.history.remove(0);
+        }
+    }
+
+    /// Ctrl+Z: primero recupera lo borrado (si esta el aviso), si no deshace el ultimo cambio del editor.
+    fn undo_shortcut(&mut self) {
+        if !self.undo.is_empty() {
+            self.undo_last();
+            return;
+        }
+        while let Some(snap) = self.history.pop() {
+            let found = self
+                .lib
+                .games
+                .iter()
+                .position(|g| g.name == snap.game)
+                .and_then(|gi| {
+                    self.lib.games[gi]
+                        .scripts
+                        .iter()
+                        .position(|s| s.file == snap.script.file)
+                        .map(|si| (gi, si))
+                });
+            let Some((gi, si)) = found else { continue };
+            self.lib.games[gi].scripts[si] = snap.script;
+            let r = self.lib.save_script(gi, si);
+            self.report(r);
+            self.sync_engine();
+            if self.cur() != Some((gi, si)) {
+                self.select_game(gi);
+                self.sel_script = Some(si);
+            }
+            self.toast("Cambio deshecho", false);
+            return;
+        }
+        self.toast("No hay cambios para deshacer", false);
     }
 
     /// Modifica la configuracion del juego seleccionado y la guarda si cambio.
@@ -920,8 +994,25 @@ impl Ctl {
 
         // Lista de juegos y scripts.
         let mut rows = Vec::new();
+        let q = self.search.trim().to_lowercase();
         for (gi, game) in self.lib.games.iter().enumerate() {
-            let expanded = self.expanded.contains(&game.name);
+            // Con busqueda: solo los scripts que coinciden (o todos si coincide el juego).
+            let game_hit = !q.is_empty() && game.name.to_lowercase().contains(&q);
+            let shown: Vec<usize> = (0..game.scripts.len())
+                .filter(|&si| {
+                    let s = &game.scripts[si];
+                    q.is_empty()
+                        || game_hit
+                        || s.name.to_lowercase().contains(&q)
+                        || s.trigger.describe().to_lowercase().contains(&q)
+                        || s.layer
+                            .is_some_and(|b| b.label().to_lowercase().contains(&q))
+                })
+                .collect();
+            if !q.is_empty() && !game_hit && shown.is_empty() {
+                continue;
+            }
+            let expanded = !q.is_empty() || self.expanded.contains(&game.name);
             let n = game.scripts.len();
             rows.push(TreeRow {
                 is_game: true,
@@ -937,7 +1028,8 @@ impl Ctl {
                 selected: self.sel_game == Some(gi) && self.sel_script.is_none(),
             });
             if expanded {
-                for (si, s) in game.scripts.iter().enumerate() {
+                for &si in &shown {
+                    let s = &game.scripts[si];
                     rows.push(TreeRow {
                         is_game: false,
                         game: gi as i32,
@@ -959,6 +1051,7 @@ impl Ctl {
         }
         sync_vec(&self.tree, rows);
 
+        g.set_searching(!q.is_empty());
         g.set_macros_enabled(self.lib.config.macros_enabled);
         g.set_simulate(self.lib.config.simulate);
         g.set_log_open(self.log_open);
@@ -1725,6 +1818,8 @@ pub fn run(
         glow: HashMap::new(),
         clash_seen: 0,
         clash: None,
+        history: Vec::new(),
+        search: String::new(),
     }));
 
     {
@@ -1827,6 +1922,12 @@ pub fn run(
     });
     on!(ui, ctl, on_undo, |c| {
         c.undo_last();
+    });
+    on!(ui, ctl, on_undo_shortcut, |c| {
+        c.undo_shortcut();
+    });
+    on!(ui, ctl, on_search_changed, |c, text| {
+        c.search = text.to_string();
     });
     on!(ui, ctl, on_clash_go, |c, which| {
         let target = c

@@ -252,6 +252,11 @@ export global App {
     in property <string> clash-a;
     in property <string> clash-b;
     callback clash-go(int);
+    // Ctrl+Z: deshace un borrado (si esta el aviso) o el ultimo cambio del editor.
+    callback undo-shortcut();
+    // Buscador de la barra lateral.
+    callback search-changed(string);
+    in property <bool> searching;
     callback clash-dismiss();
 
     callback toggle-macros(bool);

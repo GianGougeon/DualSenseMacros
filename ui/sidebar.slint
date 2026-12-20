@@ -1,18 +1,22 @@
 // Panel izquierdo: carpetas de juegos y sus scripts.
 
-import { ListView, Switch } from "std-widgets.slint";
+import { LineEdit, ListView, Switch } from "std-widgets.slint";
 import { App, Theme, TreeRow } from "state.slint";
 import { Icon, IconButton, PulseDot } from "widgets.slint";
 
 component GameRow inherits Rectangle {
     in property <TreeRow> item;
+    callback picked();
     height: 40px;
     border-radius: 8px;
     background: item.selected ? Theme.accent-soft : ta.has-hover ? Theme.card-hover : transparent;
     animate background { duration: 150ms; easing: ease-out; }
     ta := TouchArea {
         mouse-cursor: pointer;
-        clicked => { App.select-game(root.item.game); }
+        clicked => {
+            App.select-game(root.item.game);
+            root.picked();
+        }
     }
     HorizontalLayout {
         padding-left: 6px;
@@ -51,6 +55,7 @@ component GameRow inherits Rectangle {
 
 component ScriptRow inherits Rectangle {
     in property <TreeRow> item;
+    callback picked();
     height: 44px;
     border-radius: 8px;
     background: item.glow ? Theme.accent.with-alpha(0.32) : item.selected ? Theme.raised : ta.has-hover ? Theme.card-hover : transparent;
@@ -67,7 +72,10 @@ component ScriptRow inherits Rectangle {
     }
     ta := TouchArea {
         mouse-cursor: pointer;
-        clicked => { App.select-script(root.item.game, root.item.script); }
+        clicked => {
+            App.select-script(root.item.game, root.item.script);
+            root.picked();
+        }
     }
     HorizontalLayout {
         padding-left: 34px;
@@ -106,6 +114,12 @@ component ScriptRow inherits Rectangle {
 
 export component Sidebar inherits Rectangle {
     background: Theme.sidebar;
+    // Se eligio un juego o script (la ventana recupera el foco para los atajos).
+    callback picked();
+    public function focus-search() {
+        search.focus();
+        search.select-all();
+    }
     VerticalLayout {
         padding: 12px;
         spacing: 8px;
@@ -126,11 +140,29 @@ export component Sidebar inherits Rectangle {
                 clicked => { App.ask-new-game(); }
             }
         }
+        search := LineEdit {
+            placeholder-text: "Buscar script o boton (Ctrl+F)";
+            edited(t) => { App.search-changed(t); }
+            key-pressed(e) => {
+                if e.text == Key.Escape {
+                    self.text = "";
+                    App.search-changed("");
+                    return accept;
+                }
+                reject
+            }
+        }
         Rectangle {
             height: 1px;
             background: Theme.border;
         }
-        if App.tree.length == 0 : Text {
+        if App.tree.length == 0 && App.searching : Text {
+            text: "Sin resultados.";
+            color: Theme.text-faint;
+            font-size: 12px;
+            horizontal-alignment: center;
+        }
+        if App.tree.length == 0 && !App.searching : Text {
             text: "Todavia no hay juegos.\nCrea uno con +.";
             color: Theme.text-faint;
             font-size: 12px;
@@ -140,8 +172,14 @@ export component Sidebar inherits Rectangle {
             vertical-stretch: 1;
             for row in App.tree : VerticalLayout {
                 padding-bottom: 2px;
-                if row.is-game : GameRow { item: row; }
-                if !row.is-game : ScriptRow { item: row; }
+                if row.is-game : GameRow {
+                    item: row;
+                    picked => { root.picked(); }
+                }
+                if !row.is-game : ScriptRow {
+                    item: row;
+                    picked => { root.picked(); }
+                }
             }
         }
     }

@@ -167,45 +167,89 @@ export component AppWindow inherits Window {
     default-font-size: 13px;
     default-font-family: "Segoe UI Variable Text";
 
-    VerticalLayout {
-        TopBar { }
-        HorizontalLayout {
-            Sidebar {
-                width: 310px;
+    // Atajos de teclado (las teclas que no usa un campo de texto llegan aca).
+    fs := FocusScope {
+        width: 100%;
+        height: 100%;
+        init => { self.focus(); }
+        key-pressed(e) => {
+            if e.modifiers.control && (e.text == "f" || e.text == "F") {
+                side.focus-search();
+                return accept;
             }
-            Editor {
-                horizontal-stretch: 1;
+            if e.modifiers.control && (e.text == "n" || e.text == "N") {
+                if App.has-game { App.new-script(); }
+                return accept;
+            }
+            if e.modifiers.control && (e.text == "d" || e.text == "D") {
+                if App.has-script { App.duplicate-script(); }
+                return accept;
+            }
+            if e.modifiers.control && (e.text == "z" || e.text == "Z") {
+                App.undo-shortcut();
+                return accept;
+            }
+            if e.text == Key.F5 {
+                if App.has-script { App.test-run(); }
+                return accept;
+            }
+            if e.text == Key.Delete && !App.dialog-open && !App.picker-open {
+                if App.has-script { App.ask-delete-script(); }
+                return accept;
+            }
+            if e.text == Key.Escape {
+                if App.picker-open {
+                    App.picker-close();
+                } else if App.dialog-open {
+                    App.dialog-cancel();
+                } else if App.log-open {
+                    App.toggle-log();
+                }
+                return accept;
+            }
+            reject
+        }
+        VerticalLayout {
+            TopBar { }
+            HorizontalLayout {
+                side := Sidebar {
+                    width: 310px;
+                    picked => { fs.focus(); }
+                }
+                Editor {
+                    horizontal-stretch: 1;
+                }
             }
         }
-    }
-    LogPanel {
-        y: 56px;
-        height: parent.height - 56px;
-        x: App.log-open ? parent.width - self.width : parent.width + 30px;
-        animate x { duration: 260ms; easing: ease-out; }
-    }
-    Dialogs {
-        width: 100%;
-        height: 100%;
-    }
-    KeyPicker {
-        width: 100%;
-        height: 100%;
-    }
-    ClashBar {
-        x: (parent.width - self.width) / 2;
-        y: App.clash-visible ? 78px : -60px;
-        animate y { duration: 280ms; easing: ease-out; }
-    }
-    UndoBar {
-        x: (parent.width - self.width) / 2;
-        y: parent.height - self.height - (App.undo-visible ? 24px : -60px);
-        animate y { duration: 280ms; easing: ease-out; }
-    }
-    Toast {
-        x: (parent.width - self.width) / 2;
-        // Si esta la barra de deshacer, el aviso aparece arriba de ella.
-        y: parent.height - self.height - (App.toast-visible ? 24px : 6px) - (App.undo-visible ? 60px : 0px);
-        animate y { duration: 260ms; easing: ease-out; }
+        LogPanel {
+            y: 56px;
+            height: parent.height - 56px;
+            x: App.log-open ? parent.width - self.width : parent.width + 30px;
+            animate x { duration: 260ms; easing: ease-out; }
+        }
+        Dialogs {
+            width: 100%;
+            height: 100%;
+        }
+        KeyPicker {
+            width: 100%;
+            height: 100%;
+        }
+        ClashBar {
+            x: (parent.width - self.width) / 2;
+            y: App.clash-visible ? 78px : -60px;
+            animate y { duration: 280ms; easing: ease-out; }
+        }
+        UndoBar {
+            x: (parent.width - self.width) / 2;
+            y: parent.height - self.height - (App.undo-visible ? 24px : -60px);
+            animate y { duration: 280ms; easing: ease-out; }
+        }
+        Toast {
+            x: (parent.width - self.width) / 2;
+            // Si esta la barra de deshacer, el aviso aparece arriba de ella.
+            y: parent.height - self.height - (App.toast-visible ? 24px : 6px) - (App.undo-visible ? 60px : 0px);
+            animate y { duration: 260ms; easing: ease-out; }
+        }
     }
 }
