@@ -27,6 +27,7 @@ fn main() -> Result<(), slint::PlatformError> {
         return Ok(());
     }
     let start_minimized = std::env::args().any(|a| a == "--minimized");
+    tray::use_dark_menus();
 
     let lib = match script::Library::load(script::default_root()) {
         Ok(lib) => lib,

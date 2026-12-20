@@ -82,7 +82,7 @@ con la opción de cortar al soltar sin dejar teclas trabadas.
 | :-: | --- | --- |
 | <img src="docs/icons/profiles.svg" width="20" align="absmiddle"> | **Perfiles por juego** | Por ejemplo "A pie" y "En auto": cada script elige su perfil y se cambia con un combo del mando. |
 | <img src="docs/icons/share.svg" width="20" align="absmiddle"> | **Exportar e importar** | Un juego o un script en un archivo `.dsmacros`. Al importar nunca se pisa nada: lo repetido queda como "(2)". |
-| <img src="docs/icons/search.svg" width="20" align="absmiddle"> | **Buscador y atajos** | Filtra por nombre o botón. Ctrl+N, Ctrl+D, Supr, Ctrl+F, F5 y Ctrl+Z (también deshace cambios del editor). |
+| <img src="docs/icons/search.svg" width="20" align="absmiddle"> | **Buscador y atajos** | Filtra por nombre o botón. Ctrl+N, Ctrl+D, Supr, Ctrl+F, F5 y Ctrl+Z (también deshace cambios del editor). Clic derecho en un juego para crear un script, exportar, importar, renombrar o eliminar. |
 
 ### <img src="docs/icons/shield.svg" width="22" align="absmiddle"> Seguridad y comodidad
 

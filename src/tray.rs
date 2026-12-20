@@ -8,7 +8,7 @@ use std::sync::mpsc::Sender;
 use std::sync::{Arc, OnceLock};
 use windows_sys::core::PCWSTR;
 use windows_sys::Win32::Foundation::*;
-use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
 use windows_sys::Win32::System::Registry::*;
 use windows_sys::Win32::System::Threading::CreateMutexW;
 use windows_sys::Win32::UI::Shell::*;
@@ -37,6 +37,27 @@ const ID_SHOW: usize = 1;
 const ID_TOGGLE: usize = 2;
 const ID_STOP: usize = 3;
 const ID_QUIT: usize = 4;
+
+/// Pide a Windows que dibuje oscuros los menus propios (clic derecho y bandeja).
+/// Usa funciones sin documentar de uxtheme (por numero); si no estan, no hace nada.
+pub fn use_dark_menus() {
+    // SAFETY: se buscan por ordinal en uxtheme.dll y solo se llaman si existen,
+    // con la firma que usan Explorer y el Bloc de notas: SetPreferredAppMode(i32) y FlushMenuThemes().
+    unsafe {
+        let lib = LoadLibraryW(wide("uxtheme.dll").as_ptr());
+        if lib.is_null() {
+            return;
+        }
+        if let Some(f) = GetProcAddress(lib, 135usize as *const u8) {
+            let set_mode: unsafe extern "system" fn(i32) -> i32 = std::mem::transmute(f);
+            set_mode(2); // 2 = siempre oscuro (la app no tiene tema claro)
+        }
+        if let Some(f) = GetProcAddress(lib, 136usize as *const u8) {
+            let flush: unsafe extern "system" fn() = std::mem::transmute(f);
+            flush();
+        }
+    }
+}
 
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()

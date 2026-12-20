@@ -18,6 +18,7 @@ export component IconButton inherits Rectangle {
     in property <bool> enabled: true;
     in property <bool> danger;
     in property <string> hint;
+    out property <bool> hovered: ta.has-hover;
     callback clicked;
     width: 28px;
     height: 28px;

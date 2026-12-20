@@ -11,11 +11,40 @@ component GameRow inherits Rectangle {
     border-radius: 8px;
     background: item.selected ? Theme.accent-soft : ta.has-hover ? Theme.card-hover : transparent;
     animate background { duration: 150ms; easing: ease-out; }
+    // El boton de borrar aparece al pasar el mouse o con el juego elegido.
+    property <bool> show-delete: root.item.selected || ta.has-hover || del.hovered;
     ta := TouchArea {
         mouse-cursor: pointer;
         clicked => {
             App.select-game(root.item.game);
             root.picked();
+        }
+    }
+    // Clic derecho: acciones del juego (cada una elige el juego primero).
+    ContextMenuArea {
+        Menu {
+            MenuItem {
+                title: "Nuevo script";
+                activated => { App.select-game(root.item.game); App.new-script(); }
+            }
+            MenuSeparator {}
+            MenuItem {
+                title: "Exportar...";
+                activated => { App.select-game(root.item.game); App.export-game(); }
+            }
+            MenuItem {
+                title: "Importar en este juego...";
+                activated => { App.select-game(root.item.game); App.import-file(); }
+            }
+            MenuItem {
+                title: "Renombrar";
+                activated => { App.select-game(root.item.game); App.ask-rename-game(); }
+            }
+            MenuSeparator {}
+            MenuItem {
+                title: "Eliminar";
+                activated => { App.select-game(root.item.game); App.ask-delete-game(); }
+            }
         }
     }
     HorizontalLayout {
@@ -43,6 +72,17 @@ component GameRow inherits Rectangle {
             vertical-alignment: center;
             overflow: elide;
             horizontal-stretch: 1;
+        }
+        del := IconButton {
+            icon: "\u{E74D}";
+            hint: "Eliminar juego (va a la Papelera)";
+            danger: true;
+            width: 24px;
+            height: 24px;
+            y: (parent.height - self.height) / 2;
+            opacity: root.show-delete ? 1 : 0;
+            animate opacity { duration: 120ms; }
+            clicked => { App.select-game(root.item.game); App.ask-delete-game(); }
         }
         Text {
             text: root.item.detail;

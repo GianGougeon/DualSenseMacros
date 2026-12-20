@@ -337,22 +337,6 @@ component GameCard inherits Card {
                 horizontal-stretch: 1;
             }
         }
-        // Borrar queda abajo y aparte, lejos de los botones de uso diario.
-        Rectangle { height: 1px; background: Theme.border; }
-        HorizontalLayout {
-            spacing: 8px;
-            Hint {
-                text: "Borrar manda el juego y sus scripts a la Papelera (icono junto a Juegos) por 7 dias.";
-                vertical-alignment: center;
-                horizontal-stretch: 1;
-            }
-            ActionButton {
-                icon: "\u{E74D}";
-                text: "Borrar juego";
-                danger: true;
-                clicked => { App.ask-delete-game(); }
-            }
-        }
     }
 }
 
