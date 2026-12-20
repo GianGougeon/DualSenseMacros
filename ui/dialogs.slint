@@ -149,7 +149,7 @@ component TriggerView inherits HorizontalLayout {
 
 export component Dialogs inherits Rectangle {
     property <bool> open: App.dialog-open;
-    property <bool> wide: App.dialog == 6 || App.dialog == 7 || App.dialog == 11 || App.dialog == 14;
+    property <bool> wide: App.dialog == 6 || App.dialog == 7 || App.dialog == 11 || App.dialog == 14 || App.dialog == 15;
     Backdrop { open: root.open; }
     card := Card {
         visible: root.open || self.opacity > 0.01;
@@ -182,11 +182,69 @@ export component Dialogs inherits Rectangle {
             if App.dialog-text != "" : DialogText { text: App.dialog-text; }
 
             // 1: confirmar borrado
-            if App.dialog == 1 : HorizontalLayout {
+            if App.dialog == 1 : VerticalLayout {
+                spacing: 14px;
+                if App.confirm-name != "" : LineEdit {
+                    placeholder-text: App.confirm-name;
+                    text <=> App.dialog-input;
+                    init => { self.focus(); }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: end;
+                    ActionButton { text: "Cancelar"; clicked => { App.dialog-cancel(); } }
+                    ActionButton {
+                        icon: "\u{E74D}";
+                        text: "Borrar";
+                        danger: true;
+                        enabled: App.confirm-name == "" || App.dialog-input.to-lowercase() == App.confirm-name.to-lowercase();
+                        clicked => { App.dialog-ok(App.dialog-input); }
+                    }
+                }
+            }
+            // 15: papelera
+            if App.dialog == 15 : VerticalLayout {
                 spacing: 8px;
-                alignment: end;
-                ActionButton { text: "Cancelar"; clicked => { App.dialog-cancel(); } }
-                ActionButton { icon: "\u{E74D}"; text: "Borrar"; danger: true; clicked => { App.dialog-ok(""); } }
+                VerticalLayout {
+                        spacing: 6px;
+                        for t[i] in App.trash-items : Rectangle {
+                            height: 52px;
+                            border-radius: 8px;
+                            background: Theme.raised;
+                            HorizontalLayout {
+                                padding-left: 12px;
+                                padding-right: 8px;
+                                spacing: 12px;
+                                Icon {
+                                    text: t.game ? "\u{E7FC}" : "\u{E8A5}";
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    horizontal-stretch: 1;
+                                    Text { text: t.title; font-size: 13px; font-weight: 600; color: Theme.text; overflow: elide; }
+                                    Text { text: t.detail; font-size: 11px; color: Theme.text-dim; overflow: elide; }
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    ActionButton {
+                                        icon: "\u{E7A7}";
+                                        text: "Restaurar";
+                                        clicked => { App.restore-trash(i); }
+                                    }
+                                }
+                            }
+                        }
+                }
+                if App.trash-more > 0 : Text {
+                    text: "Y " + App.trash-more + " mas antiguos (restaura uno para ver los siguientes).";
+                    font-size: 11px;
+                    color: Theme.text-faint;
+                }
+                HorizontalLayout {
+                    alignment: end;
+                    padding-top: 6px;
+                    ActionButton { icon: "\u{E73E}"; text: "Listo"; primary: true; clicked => { App.dialog-cancel(); } }
+                }
             }
             // 3: cuenta regresiva de prueba
             if App.dialog == 3 : HorizontalLayout {

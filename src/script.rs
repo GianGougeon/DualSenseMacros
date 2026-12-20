@@ -14,6 +14,19 @@ pub const TRASH_DIR: &str = ".papelera";
 /// Lo que esta en la papelera hace mas de esto se borra del todo al abrir la app.
 const TRASH_KEEP_SECS: u64 = 7 * 24 * 60 * 60;
 
+/// Archivo dentro de un borrado de script que dice de que juego era.
+const TRASH_ORIGIN: &str = ".origen";
+
+/// Un borrado que sigue en la papelera.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TrashEntry {
+    /// Cuando se borro (ms desde 1970).
+    pub stamp: u128,
+    pub item: Trashed,
+    /// Scripts que tenia el juego (0 para un script suelto).
+    pub scripts: usize,
+}
+
 /// Algo que se mando a la papelera y se puede devolver.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Trashed {
@@ -592,6 +605,67 @@ impl Library {
         }
     }
 
+    /// Lo que hay en la papelera, lo mas nuevo primero.
+    pub fn list_trash(&self) -> Vec<TrashEntry> {
+        let Ok(slots) = std::fs::read_dir(self.trash_root()) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for slot in slots.flatten() {
+            let Some(stamp) = slot
+                .file_name()
+                .to_str()
+                .and_then(|s| s.parse::<u128>().ok())
+            else {
+                continue;
+            };
+            let dir = slot.path();
+            let origin = std::fs::read_to_string(dir.join(TRASH_ORIGIN))
+                .ok()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+            let Ok(items) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            for it in items.flatten() {
+                let path = it.path();
+                let fname = it.file_name().to_string_lossy().to_string();
+                if path.is_dir() {
+                    let scripts = std::fs::read_dir(&path)
+                        .map(|r| {
+                            r.flatten()
+                                .filter(|f| {
+                                    let n = f.file_name().to_string_lossy().to_string();
+                                    n.ends_with(".json") && n != GAME_FILE
+                                })
+                                .count()
+                        })
+                        .unwrap_or(0);
+                    out.push(TrashEntry {
+                        stamp,
+                        item: Trashed::Game { name: fname, path },
+                        scripts,
+                    });
+                } else if fname.ends_with(".json") {
+                    let stem = fname.trim_end_matches(".json").to_string();
+                    let name = read_json::<Script>(&path).map(|s| s.name).unwrap_or(stem);
+                    out.push(TrashEntry {
+                        stamp,
+                        item: Trashed::Script {
+                            // Los borrados viejos no guardaban el juego.
+                            game: origin.clone().unwrap_or_else(|| "Recuperados".into()),
+                            name,
+                            path,
+                        },
+                        scripts: 0,
+                    });
+                }
+            }
+        }
+        out.sort_by(|a, b| b.stamp.cmp(&a.stamp));
+        out
+    }
+
     /// Borra del todo lo que lleva mucho tiempo en la papelera.
     fn purge_trash(&self) {
         let Ok(entries) = std::fs::read_dir(self.trash_root()) else {
@@ -785,6 +859,8 @@ impl Library {
         };
         let src = dir.join(format!("{file}.json"));
         let slot = self.new_trash_slot()?;
+        // Recuerda de que juego era, para poder restaurarlo desde la Papelera.
+        let _ = std::fs::write(slot.join(TRASH_ORIGIN), &game);
         let path = slot.join(format!("{file}.json"));
         if src.exists() {
             std::fs::rename(&src, &path)?;
@@ -1164,5 +1240,48 @@ mod tests {
         assert_eq!(unique_name("A", &[]), "A");
         assert_eq!(unique_name("A", &["A"]), "A (2)");
         assert_eq!(unique_name("A", &["A", "A (2)"]), "A (3)");
+    }
+
+    #[test]
+    fn trash_lists_and_restores_old_deletes() {
+        let root = temp_root("trashlist");
+        let mut lib = Library::load(root.clone()).unwrap();
+        let gi = lib.create_game("GTA 6").unwrap();
+        for n in ["Uno", "Dos"] {
+            let s = Script {
+                name: n.into(),
+                ..Default::default()
+            };
+            lib.add_script(gi, s).unwrap();
+        }
+        let other = lib.create_game("Otro").unwrap();
+        let s = Script {
+            name: "Suelto".into(),
+            ..Default::default()
+        };
+        lib.add_script(other, s).unwrap();
+        let other = lib.games.iter().position(|g| g.name == "Otro").unwrap();
+        lib.delete_script(other, 0).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let gi = lib.games.iter().position(|g| g.name == "GTA 6").unwrap();
+        lib.delete_game(gi).unwrap();
+
+        // Mucho despues (sin el Deshacer de un minuto) siguen en la lista.
+        let trash = lib.list_trash();
+        assert_eq!(trash.len(), 2);
+        assert!(matches!(&trash[0].item, Trashed::Game { name, .. } if name == "GTA 6"));
+        assert_eq!(trash[0].scripts, 2);
+        assert!(
+            matches!(&trash[1].item, Trashed::Script { game, name, .. } if game == "Otro" && name == "Suelto")
+        );
+
+        lib.restore(&trash[0].item).unwrap();
+        lib.restore(&trash[1].item).unwrap();
+        assert!(lib.list_trash().is_empty());
+        let g = lib.games.iter().find(|g| g.name == "GTA 6").unwrap();
+        assert_eq!(g.scripts.len(), 2);
+        let o = lib.games.iter().find(|g| g.name == "Otro").unwrap();
+        assert_eq!(o.scripts[0].name, "Suelto");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

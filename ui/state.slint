@@ -49,6 +49,12 @@ export struct StepRow {
 }
 
 // Una barra de la linea de tiempo del editor.
+export struct TrashRow {
+    title: string,
+    detail: string,
+    game: bool,
+}
+
 export struct TlBar {
     row: int,
     start: int,
@@ -268,6 +274,13 @@ export global App {
     in property <[float]> cal-fixed;
     in property <[int]> dz-values;
     callback open-calibration();
+    // Papelera: lo borrado en los ultimos 7 dias.
+    in property <[TrashRow]> trash-items;
+    in property <int> trash-more;
+    callback open-trash();
+    callback restore-trash(int);
+    // Al borrar un juego con scripts hay que escribir este nombre (vacio = no hace falta).
+    in property <string> confirm-name;
     callback set-deadzone(int, int);
     callback test-overlay();
     // Buscador de la barra lateral.

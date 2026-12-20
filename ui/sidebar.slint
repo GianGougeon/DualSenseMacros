@@ -135,6 +135,11 @@ export component Sidebar inherits Rectangle {
                 horizontal-stretch: 1;
             }
             IconButton {
+                icon: "\u{E74D}";
+                hint: "Papelera: lo borrado en los ultimos 7 dias";
+                clicked => { App.open-trash(); }
+            }
+            IconButton {
                 icon: "\u{E896}";
                 hint: "Importar juego o script (.dsmacros)";
                 clicked => { App.import-file(); }

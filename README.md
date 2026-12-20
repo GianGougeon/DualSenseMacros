@@ -93,7 +93,7 @@ con la opción de cortar al soltar sin dejar teclas trabadas.
 | <img src="docs/icons/alert.svg" width="20" align="absmiddle"> | **Avisos** | Si el juego corre como administrador o si dos scripts usan el mismo disparador. |
 | <img src="docs/icons/activity.svg" width="20" align="absmiddle"> | **En vivo** | El script que se dispara se ilumina en la lista; si dos se disparan juntos, avisa cuáles chocan. |
 | <img src="docs/icons/message.svg" width="20" align="absmiddle"> | **Aviso en pantalla** | Un cartel chico sobre el juego (bucles, perfiles, parada). Se activa o apaga en Ajustes, con su esquina. |
-| <img src="docs/icons/undo.svg" width="20" align="absmiddle"> | **Deshacer** | Al borrar aparece "Deshacer" por un minuto; lo borrado queda 7 días en la papelera. |
+| <img src="docs/icons/undo.svg" width="20" align="absmiddle"> | **Deshacer y Papelera** | Al borrar aparece "Deshacer" por un minuto, y todo lo borrado se puede restaurar desde la Papelera durante 7 días. Para borrar un juego con scripts hay que escribir su nombre. |
 | <img src="docs/icons/pin.svg" width="20" align="absmiddle"> | **Bandeja del sistema** | Cerrar la ventana la deja funcionando junto al reloj; una sola instancia. |
 | <img src="docs/icons/power.svg" width="20" align="absmiddle"> | **Inicio con Windows** | Opcional, arrancando minimizada. |
 

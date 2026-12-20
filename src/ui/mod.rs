@@ -11,8 +11,8 @@ use crate::pad::{
 };
 use crate::recorder::{self, HookMode, PadEvent, PadInput, PadRecorder, Target};
 use crate::script::{
-    Action, GameMode, GyroActivation, Library, ProfileTarget, RunMode, Script, Step, Trashed,
-    TriggerKind, WaitCond,
+    Action, GameMode, GyroActivation, Library, ProfileTarget, RunMode, Script, Step, TrashEntry,
+    Trashed, TriggerKind, WaitCond,
 };
 use crate::tray::{self, TrayEvent};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
@@ -71,6 +71,9 @@ struct Mapping {
     targets: Vec<Target>,
 }
 
+/// Cuantos borrados muestra la Papelera a la vez (los mas nuevos).
+const TRASH_SHOWN: usize = 8;
+
 enum Dialog {
     None,
     Confirm(Delete),
@@ -90,6 +93,8 @@ enum Dialog {
     ImportChoice(Box<crate::script::ExportFile>, usize),
     /// Zonas muertas con el mando en vivo.
     Calibration,
+    /// Lo borrado en los ultimos 7 dias.
+    Trash(Vec<TrashEntry>),
 }
 
 impl Dialog {
@@ -110,6 +115,7 @@ impl Dialog {
             Dialog::ProfileName(..) => 10,
             Dialog::ImportChoice(..) => 13,
             Dialog::Calibration => 14,
+            Dialog::Trash(_) => 15,
         }
     }
 }
@@ -152,6 +158,8 @@ struct Ctl {
     fg_exe: String,
     /// Texto inicial para el campo del dialogo (se aplica una vez).
     dialog_input: Option<String>,
+    /// La lista de la Papelera cambio y hay que mandarla a la interfaz.
+    trash_dirty: bool,
 
     tree: Rc<VecModel<TreeRow>>,
     steps: Rc<VecModel<StepRow>>,
@@ -1332,18 +1340,24 @@ impl Ctl {
         let stop = self.lib.config.stop_record_key.name();
         let (title, text) = match &self.dialog {
             Dialog::None => (String::new(), String::new()),
-            Dialog::Confirm(Delete::Game(gi)) => (
-                "Borrar juego".into(),
-                format!(
-                    "Se borra la carpeta \"{}\" con sus {} scripts. Vas a poder deshacerlo durante un minuto.",
-                    self.lib.games.get(*gi).map_or("", |g| g.name.as_str()),
-                    self.lib.games.get(*gi).map_or(0, |g| g.scripts.len())
-                ),
-            ),
+            Dialog::Confirm(Delete::Game(gi)) => {
+                let name = self.lib.games.get(*gi).map_or("", |g| g.name.as_str());
+                let n = self.lib.games.get(*gi).map_or(0, |g| g.scripts.len());
+                (
+                    "Borrar juego".into(),
+                    if n == 0 {
+                        format!("Se manda \"{name}\" a la Papelera. Lo podes restaurar desde ahi durante 7 dias.")
+                    } else {
+                        format!(
+                            "Se manda \"{name}\" a la Papelera con sus {n} scripts. Lo podes restaurar desde ahi durante 7 dias.\n\nPara confirmar, escribi el nombre del juego:"
+                        )
+                    },
+                )
+            }
             Dialog::Confirm(Delete::Script(gi, si)) => (
                 "Borrar script".into(),
                 format!(
-                    "Se borra \"{}\". Vas a poder deshacerlo durante un minuto.",
+                    "Se manda \"{}\" a la Papelera. Lo podes restaurar desde ahi durante 7 dias.",
                     self.lib.games.get(*gi).and_then(|g| g.scripts.get(*si)).map_or("", |s| s.name.as_str())
                 ),
             ),
@@ -1384,6 +1398,14 @@ impl Ctl {
                 "Por ejemplo: A pie, En auto, Menu.".into(),
             ),
             Dialog::ProfileName(_, Some(_)) => ("Renombrar perfil".into(), String::new()),
+            Dialog::Trash(items) => (
+                "Papelera".into(),
+                if items.is_empty() {
+                    "Esta vacia. Lo que borres queda aca 7 dias por si te arrepentis.".into()
+                } else {
+                    "Lo borrado queda aca 7 dias. Restaurar lo devuelve a su lugar sin pisar nada.".into()
+                },
+            ),
             Dialog::Calibration => (
                 "Zonas muertas".into(),
                 "Mueve los sticks y aprieta los gatillos: el punto gris es lo que manda el mando y el de color lo que usan las macros. Sube la zona muerta si un stick se mueve solo.".into(),
@@ -1656,7 +1678,14 @@ impl Ctl {
         let Some((t, _)) = self.undo.pop() else {
             return;
         };
-        let r = self.lib.restore(&t);
+        self.restore_item(&t);
+    }
+
+    /// Devuelve algo de la papelera a su lugar y lo deja elegido.
+    fn restore_item(&mut self, t: &Trashed) {
+        // Si tambien estaba en la barra de Deshacer, ya no hace falta ahi.
+        self.undo.retain(|(u, _)| u != t);
+        let r = self.lib.restore(t);
         if let Some((game, file)) = self.report(r) {
             self.sel_game = None;
             self.sel_script = None;
@@ -1674,6 +1703,53 @@ impl Ctl {
                 false,
             );
         }
+    }
+
+    /// Filas de la Papelera para la interfaz.
+    fn trash_rows(items: &[TrashEntry]) -> Vec<TrashRow> {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        items
+            .iter()
+            .map(|e| {
+                let mins = (now.saturating_sub(e.stamp) / 60_000) as u64;
+                let ago = match mins {
+                    0 => "recien".to_string(),
+                    1..=59 => format!("hace {mins} min"),
+                    60..=1439 => format!("hace {} h", mins / 60),
+                    _ => format!("hace {} dias", mins / 1440),
+                };
+                let left = 7u64.saturating_sub(mins / 1440).max(1);
+                let left = if left == 1 {
+                    "queda 1 dia".to_string()
+                } else {
+                    format!("quedan {left} dias")
+                };
+                let (title, detail, game) = match &e.item {
+                    Trashed::Game { name, .. } => (
+                        name.clone(),
+                        format!(
+                            "Juego con {} script{} - borrado {ago} - {left}",
+                            e.scripts,
+                            if e.scripts == 1 { "" } else { "s" }
+                        ),
+                        true,
+                    ),
+                    Trashed::Script { game, name, .. } => (
+                        name.clone(),
+                        format!("Script de {game} - borrado {ago} - {left}"),
+                        false,
+                    ),
+                };
+                TrashRow {
+                    title: ss(title),
+                    detail: ss(detail),
+                    game,
+                }
+            })
+            .collect()
     }
 
     fn refresh_toast(&mut self, ui: &AppWindow) {
@@ -1797,6 +1873,24 @@ impl Ctl {
             c => format!("DualSense - {}", c.label()),
         }));
         g.set_battery(ss(pad.battery.map(|b| format!("{b}%")).unwrap_or_default()));
+        if let (true, Dialog::Trash(items)) = (std::mem::take(&mut self.trash_dirty), &self.dialog)
+        {
+            // Solo al abrir o restaurar: rehacer la lista en cada refresco borraria los clics.
+            let shown = &items[..items.len().min(TRASH_SHOWN)];
+            g.set_trash_items(ModelRc::from(Rc::new(VecModel::from(Self::trash_rows(
+                shown,
+            )))));
+            g.set_trash_more((items.len() - shown.len()) as i32);
+        }
+        g.set_confirm_name(ss(match &self.dialog {
+            Dialog::Confirm(Delete::Game(gi)) => self
+                .lib
+                .games
+                .get(*gi)
+                .filter(|g| !g.scripts.is_empty())
+                .map_or(String::new(), |g| g.name.clone()),
+            _ => String::new(),
+        }));
         if let Dialog::Calibration = self.dialog {
             let dz = self.lib.config.deadzones;
             let fixed = dz.apply(&pad);
@@ -2054,6 +2148,7 @@ pub fn run(
         log_open: false,
         fg_exe: String::new(),
         dialog_input: None,
+        trash_dirty: false,
         tree: Rc::new(VecModel::default()),
         steps: Rc::new(VecModel::default()),
         tl_bars: Rc::new(VecModel::default()),
@@ -2394,8 +2489,24 @@ pub fn run(
     });
     on!(ui, ctl, on_ask_delete_game, |c| {
         if let Some(gi) = c.sel_game {
+            c.dialog_input = Some(String::new());
             c.dialog = Dialog::Confirm(Delete::Game(gi));
         }
+    });
+    on!(ui, ctl, on_open_trash, |c| {
+        c.dialog = Dialog::Trash(c.lib.list_trash());
+        c.trash_dirty = true;
+    });
+    on!(ui, ctl, on_restore_trash, |c, i| {
+        let Dialog::Trash(items) = &c.dialog else {
+            return;
+        };
+        let Some(entry) = items.get(i as usize).cloned() else {
+            return;
+        };
+        c.restore_item(&entry.item);
+        c.dialog = Dialog::Trash(c.lib.list_trash());
+        c.trash_dirty = true;
     });
     on!(ui, ctl, on_ask_delete_script, |c| {
         if let Some((gi, si)) = c.cur() {
@@ -2975,6 +3086,13 @@ pub fn run(
         let text = text.trim().to_string();
         match std::mem::replace(&mut c.dialog, Dialog::None) {
             Dialog::Confirm(Delete::Game(gi)) => {
+                // Con scripts, solo se borra si se escribio el nombre exacto.
+                let g = &c.lib.games[gi];
+                if !g.scripts.is_empty() && !text.eq_ignore_ascii_case(&g.name) {
+                    c.dialog = Dialog::Confirm(Delete::Game(gi));
+                    c.toast("El nombre no coincide: no se borro nada", true);
+                    return;
+                }
                 let r = c.lib.delete_game(gi);
                 if let Some(t) = c.report(r) {
                     c.undo.push((t, Instant::now()));

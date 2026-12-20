@@ -20,7 +20,9 @@ use std::sync::{mpsc, Arc, Mutex};
 use ui::Shared;
 
 fn main() -> Result<(), slint::PlatformError> {
-    if !tray::claim_single_instance() {
+    // Con otra carpeta de datos (DUALSENSE_MACROS_DIR, para pruebas) es otra instancia.
+    let own_dir = std::env::var_os("DUALSENSE_MACROS_DIR").is_some_and(|d| !d.is_empty());
+    if !own_dir && !tray::claim_single_instance() {
         // Ya habia una copia abierta: se le pidio que se muestre.
         return Ok(());
     }
