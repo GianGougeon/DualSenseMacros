@@ -14,7 +14,8 @@ export struct TreeRow {
 }
 
 // kind: 0 tecla, 1 tecla abajo, 2 tecla arriba, 3 clic, 4 raton abajo,
-// 5 raton arriba, 6 mover raton, 7 rueda, 8 esperar, 9 escribir texto, 10 repetir
+// 5 raton arriba, 6 mover raton, 7 rueda, 8 esperar, 9 escribir texto, 10 repetir,
+// 11 esperar condicion, 12 separador de opcion (modo Ciclo)
 export struct StepRow {
     kind: int,
     delay: int,
@@ -30,6 +31,17 @@ export struct StepRow {
     rsteps: int,
     rtimes: int,
     jitter: int,
+    // Esperar condicion: 0 boton suelto, 1 boton apretado, 2 aparece color, 3 desaparece color.
+    wcond: int,
+    wbutton: int,
+    wcolor: color,
+    wx: int,
+    wy: int,
+    wtol: int,
+    wtimeout: int,
+    wstop: bool,
+    // Opcion del modo Ciclo a la que pertenece el paso (en los separadores, la que empieza).
+    option: int,
 }
 
 export struct MapRow {
@@ -204,6 +216,7 @@ export global App {
     in property <bool> picker-capturing;
     in property <[string]> key-names;
     in property <[string]> mouse-names;
+    in property <[string]> button-names;
 
     // Aviso flotante
     in property <string> toast-text;
@@ -279,6 +292,12 @@ export global App {
     callback step-rsteps(int, int);
     callback step-rtimes(int, int);
     callback step-jitter(int, int);
+    callback step-wcond(int, int);
+    callback step-wbutton(int, int);
+    callback step-wtol(int, int);
+    callback step-wtimeout(int, int);
+    callback step-wstop(int, bool);
+    callback step-pick-color(int);
     callback step-move(int, int);
     callback step-dup(int);
     callback step-remove(int);

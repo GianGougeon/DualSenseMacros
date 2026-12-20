@@ -660,7 +660,7 @@ component TriggerCard inherits Card {
             Label { text: "Ejecucion:"; }
             Segmented {
                 segment-width: 150px;
-                options: ["Una vez", "Repetir al mantener", "Bucle on/off"];
+                options: ["Una vez", "Repetir al mantener", "Bucle on/off", "Ciclo"];
                 current: App.run-mode;
                 picked(i) => { App.set-run-mode(i); }
             }
@@ -748,7 +748,7 @@ component StepView inherits Rectangle {
             y: (parent.height - self.height) / 2;
             height: 32px;
             width: 150px;
-            model: ["Tecla (pulsar)", "Tecla abajo", "Tecla arriba", "Clic raton", "Raton abajo", "Raton arriba", "Mover raton", "Rueda", "Esperar", "Escribir texto", "Repetir"];
+            model: ["Tecla (pulsar)", "Tecla abajo", "Tecla arriba", "Clic raton", "Raton abajo", "Raton arriba", "Mover raton", "Rueda", "Esperar", "Escribir texto", "Repetir", "Esperar condicion", "Opcion (ciclo)"];
             source: root.info.kind;
             picked(k) => { App.step-kind(root.index, k); }
         }
@@ -847,6 +847,75 @@ component StepView inherits Rectangle {
                 edited(v) => { App.step-interval(root.index, v); }
             }
         }
+        if root.info.kind == 11 : HorizontalLayout {
+            spacing: 6px;
+            alignment: start;
+            IndexCombo {
+                y: (parent.height - self.height) / 2;
+                height: 32px;
+                width: 170px;
+                model: ["Hasta soltar", "Hasta apretar", "Hasta que aparezca", "Hasta que se vaya"];
+                source: root.info.wcond;
+                picked(v) => { App.step-wcond(root.index, v); }
+            }
+            if root.info.wcond <= 1 : IndexCombo {
+                y: (parent.height - self.height) / 2;
+                height: 32px;
+                width: 170px;
+                model: App.button-names;
+                source: root.info.wbutton;
+                picked(v) => { App.step-wbutton(root.index, v); }
+            }
+            if root.info.wcond >= 2 : HorizontalLayout {
+                spacing: 6px;
+                alignment: start;
+                Rectangle {
+                    y: (parent.height - self.height) / 2;
+                    width: 22px;
+                    height: 22px;
+                    border-radius: 6px;
+                    background: root.info.wcolor;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                }
+                Label { text: "en " + root.info.wx + ", " + root.info.wy; }
+                ActionButton {
+                    y: (parent.height - self.height) / 2;
+                    icon: "\u{EF3C}";
+                    text: "Tomar color";
+                    clicked => { App.step-pick-color(root.index); }
+                }
+                NumField {
+                    y: (parent.height - self.height) / 2;
+                    width: 92px;
+                    maximum: 255;
+                    unit: "toler.";
+                    source: root.info.wtol;
+                    edited(v) => { App.step-wtol(root.index, v); }
+                }
+            }
+            NumField {
+                y: (parent.height - self.height) / 2;
+                width: 108px;
+                maximum: 600000;
+                step: 500;
+                unit: "ms max";
+                source: root.info.wtimeout;
+                edited(v) => { App.step-wtimeout(root.index, v); }
+            }
+            CheckBox {
+                text: "cortar si vence";
+                checked: root.info.wstop;
+                toggled => { App.step-wstop(root.index, self.checked); }
+            }
+        }
+        if root.info.kind == 12 : Text {
+            text: "Opcion " + root.info.option + ": los pasos de abajo";
+            color: Theme.accent.brighter(0.4);
+            font-size: 13px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
         if root.info.kind == 10 : HorizontalLayout {
             spacing: 6px;
             alignment: start;
@@ -940,6 +1009,14 @@ component StepsCard inherits Card {
                 checked <=> App.opt-moves;
                 toggled => { App.set-opt-moves(self.checked); }
             }
+            Rectangle { horizontal-stretch: 1; }
+            ActionButton { icon: "\u{E8A9}"; text: "Plantillas"; active: true; clicked => { App.open-templates(); } }
+            if App.steps.length > 0 : ActionButton {
+                icon: "\u{E894}";
+                text: "Borrar todos";
+                danger: true;
+                clicked => { App.clear-steps(); }
+            }
         }
         HorizontalLayout {
             spacing: 6px;
@@ -951,18 +1028,18 @@ component StepsCard inherits Card {
             ActionButton { icon: "\u{E74A}"; text: "Rueda"; clicked => { App.add-step(7); } }
             ActionButton { icon: "\u{E8D2}"; text: "Texto"; clicked => { App.add-step(9); } }
             ActionButton { icon: "\u{E8EE}"; text: "Repetir"; clicked => { App.add-step(10); } }
-            ActionButton { icon: "\u{E8A9}"; text: "Plantillas"; active: true; clicked => { App.open-templates(); } }
-            Rectangle { width: 12px; }
-            if App.steps.length > 0 : ActionButton {
-                icon: "\u{E894}";
-                text: "Borrar todos";
-                danger: true;
-                clicked => { App.clear-steps(); }
-            }
+            ActionButton { icon: "\u{E916}"; text: "Esperar condicion"; clicked => { App.add-step(11); } }
+            if App.run-mode == 3 : ActionButton { icon: "\u{E8AB}"; text: "Nueva opcion"; primary: true; clicked => { App.add-step(12); } }
         }
         Rectangle {
             height: 1px;
             background: Theme.border;
+        }
+        if App.run-mode == 3 : Text {
+            text: "Modo Ciclo: cada disparo ejecuta la opcion siguiente. Los pasos antes del primer separador son la opcion 1; 'Nueva opcion' agrega un separador.";
+            color: Theme.text-faint;
+            font-size: 12px;
+            wrap: word-wrap;
         }
         if App.steps.length == 0 : Text {
             text: "Sin pasos todavia. Agrega pasos con los botones de arriba o graba una secuencia.";

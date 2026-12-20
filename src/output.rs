@@ -6,6 +6,40 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 
+/// Color del pixel de la pantalla en (x, y), o `None` si no se pudo leer.
+pub fn pixel(x: i32, y: i32) -> Option<[u8; 3]> {
+    use windows_sys::Win32::Graphics::Gdi::{GetDC, GetPixel, ReleaseDC, CLR_INVALID};
+    // SAFETY: DC de toda la pantalla, que se libera enseguida.
+    unsafe {
+        let dc = GetDC(std::ptr::null_mut());
+        if dc.is_null() {
+            return None;
+        }
+        let c = GetPixel(dc, x, y);
+        ReleaseDC(std::ptr::null_mut(), dc);
+        if c == CLR_INVALID {
+            return None;
+        }
+        Some([
+            (c & 0xFF) as u8,
+            ((c >> 8) & 0xFF) as u8,
+            ((c >> 16) & 0xFF) as u8,
+        ])
+    }
+}
+
+/// Posicion actual del cursor en la pantalla.
+pub fn cursor_pos() -> (i32, i32) {
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
+    let mut p = POINT { x: 0, y: 0 };
+    // SAFETY: puntero a una variable local valida.
+    unsafe {
+        GetCursorPos(&mut p);
+    }
+    (p.x, p.y)
+}
+
 /// Marca en `dwExtraInfo` para reconocer los eventos que envia esta app.
 pub const OUR_EXTRA_INFO: usize = 0x0D5E_0D5E;
 

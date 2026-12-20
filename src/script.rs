@@ -249,6 +249,8 @@ pub enum RunMode {
     RepeatWhileHeld,
     /// Primer disparo arranca el bucle, el siguiente lo detiene.
     Toggle,
+    /// Cada disparo ejecuta la opcion siguiente (separadas por pasos "Opcion").
+    Cycle,
 }
 
 /// Accion de un paso.
@@ -294,6 +296,50 @@ pub enum Action {
         steps: u32,
         times: u32,
     },
+    /// Espera hasta que se cumpla una condicion (o hasta `timeout_ms`; 0 = sin limite).
+    WaitUntil {
+        cond: WaitCond,
+        timeout_ms: u32,
+        /// Si se vence el tiempo, corta el script en vez de seguir.
+        #[serde(default)]
+        stop_on_timeout: bool,
+    },
+    /// Separador del modo Ciclo: lo que sigue es la opcion siguiente.
+    CycleOption,
+}
+
+/// Condicion de "Esperar condicion".
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WaitCond {
+    /// Hasta que el boton del mando este suelto.
+    ButtonUp(Button),
+    /// Hasta que el boton del mando este apretado.
+    ButtonDown(Button),
+    /// Hasta que el pixel (x, y) tenga (`appear`) o deje de tener ese color.
+    Pixel {
+        x: i32,
+        y: i32,
+        rgb: [u8; 3],
+        tolerance: u8,
+        appear: bool,
+    },
+}
+
+impl WaitCond {
+    /// Si el color `c` se parece a `rgb` (diferencia de cada canal <= tolerancia).
+    pub fn color_close(c: [u8; 3], rgb: [u8; 3], tolerance: u8) -> bool {
+        c.iter().zip(rgb).all(|(a, b)| a.abs_diff(b) <= tolerance)
+    }
+}
+
+/// Divide los pasos de un script en Ciclo en sus opciones (separadas por `CycleOption`).
+/// Las opciones vacias no cuentan.
+pub fn cycle_options(steps: &[Step]) -> Vec<Vec<Step>> {
+    steps
+        .split(|s| s.action == Action::CycleOption)
+        .filter(|o| !o.is_empty())
+        .map(|o| o.to_vec())
+        .collect()
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

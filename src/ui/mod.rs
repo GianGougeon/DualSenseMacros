@@ -12,6 +12,7 @@ use crate::pad::{
 use crate::recorder::{self, HookMode, PadEvent, PadInput, PadRecorder, Target};
 use crate::script::{
     Action, GameMode, GyroActivation, Library, RunMode, Script, Step, Trashed, TriggerKind,
+    WaitCond,
 };
 use crate::tray::{self, TrayEvent};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
@@ -157,6 +158,8 @@ struct Ctl {
     touches: Rc<VecModel<TouchPoint>>,
     /// Grabando una secuencia del mando: inicio, ultimo boton nuevo y botones anteriores.
     seq_rec: Option<(Instant, Instant, crate::pad::Buttons)>,
+    /// "Tomar color" de un paso: cuenta regresiva desde este instante.
+    color_pick: Option<(usize, Instant)>,
 }
 
 /// Nombres de los otros scripts activos del juego que usan el mismo disparador.
@@ -180,6 +183,9 @@ fn conflict_text(scripts: &[Script], si: usize) -> String {
         others.join(", ")
     )
 }
+
+/// Segundos de cuenta regresiva de "Tomar color".
+const COLOR_PICK_SECS: u64 = 3;
 
 /// Cuanto tiempo se ofrece "Deshacer" despues de borrar un juego o un script.
 /// (Lo borrado igual queda 7 dias en la carpeta .papelera.)
@@ -427,6 +433,8 @@ fn action_kind(a: &Action) -> i32 {
         Action::Wait => 8,
         Action::Text { .. } => 9,
         Action::Repeat { .. } => 10,
+        Action::WaitUntil { .. } => 11,
+        Action::CycleOption => 12,
     }
 }
 
@@ -466,12 +474,54 @@ fn make_action(kind: i32, old: &Action) -> Action {
             interval_ms: 15,
         },
         10 => Action::Repeat { steps: 1, times: 2 },
+        11 => Action::WaitUntil {
+            cond: WaitCond::ButtonUp(Button::Cross),
+            timeout_ms: 5000,
+            stop_on_timeout: false,
+        },
+        12 => Action::CycleOption,
         _ => Action::Wait,
     }
 }
 
-fn step_row(step: &Step, capturing: bool) -> StepRow {
+/// Numero de cada condicion de espera en el selector y boton/color asociados.
+fn wait_fields(a: &Action) -> (i32, i32, [u8; 3], i32, i32, i32, i32, bool) {
+    let btn = |b: &Button| Button::ALL.iter().position(|x| x == b).unwrap_or(0) as i32;
+    match a {
+        Action::WaitUntil {
+            cond,
+            timeout_ms,
+            stop_on_timeout,
+        } => {
+            let t = *timeout_ms as i32;
+            match cond {
+                WaitCond::ButtonUp(b) => (0, btn(b), [0; 3], 0, 0, 0, t, *stop_on_timeout),
+                WaitCond::ButtonDown(b) => (1, btn(b), [0; 3], 0, 0, 0, t, *stop_on_timeout),
+                WaitCond::Pixel {
+                    x,
+                    y,
+                    rgb,
+                    tolerance,
+                    appear,
+                } => (
+                    if *appear { 2 } else { 3 },
+                    0,
+                    *rgb,
+                    *x,
+                    *y,
+                    *tolerance as i32,
+                    t,
+                    *stop_on_timeout,
+                ),
+            }
+        }
+        _ => (0, 0, [0; 3], 0, 0, 0, 0, false),
+    }
+}
+
+fn step_row(step: &Step, capturing: bool, option: i32) -> StepRow {
     let a = &step.action;
+    let (wcond, wbutton, [r, g, b], wx, wy, wtol, wtimeout, wstop) = wait_fields(a);
     let (hold, dx, dy, delta) = match a {
         Action::KeyTap { hold_ms, .. } | Action::MouseClick { hold_ms, .. } => {
             (*hold_ms as i32, 0, 0, 0)
@@ -506,6 +556,15 @@ fn step_row(step: &Step, capturing: bool) -> StepRow {
         rsteps,
         rtimes,
         jitter: step.jitter_ms as i32,
+        wcond,
+        wbutton,
+        wcolor: slint::Color::from_rgb_u8(r, g, b),
+        wx,
+        wy,
+        wtol,
+        wtimeout,
+        wstop,
+        option,
     }
 }
 
@@ -1011,17 +1070,25 @@ impl Ctl {
                 RunMode::Once => 0,
                 RunMode::RepeatWhileHeld => 1,
                 RunMode::Toggle => 2,
+                RunMode::Cycle => 3,
             });
             g.set_cancel_release(s.cancel_on_release);
             let capturing = match self.capture {
                 Some(Capture::Step(cg, cs, i)) if cg == gi && cs == si => Some(i),
                 _ => None,
             };
+            // Numero de opcion que empieza en cada separador del modo Ciclo.
+            let mut option = 1;
             let rows: Vec<StepRow> = s
                 .steps
                 .iter()
                 .enumerate()
-                .map(|(i, st)| step_row(st, capturing == Some(i)))
+                .map(|(i, st)| {
+                    if st.action == Action::CycleOption {
+                        option += 1;
+                    }
+                    step_row(st, capturing == Some(i), option)
+                })
                 .collect();
             sync_vec(&self.steps, rows);
             g.set_total_text(ss(format!(
@@ -1192,6 +1259,52 @@ impl Ctl {
     }
 
     /// Lo que se revisa periodicamente. Devuelve `true` si hay que refrescar todo.
+    /// Cuenta regresiva de "Tomar color": a los 3 s guarda el punto del cursor y su color.
+    fn tick_color_pick(&mut self) -> bool {
+        let Some((i, t0)) = self.color_pick else {
+            return false;
+        };
+        let left = COLOR_PICK_SECS.saturating_sub(t0.elapsed().as_secs());
+        if left > 0 {
+            self.toast(
+                format!("Pone el raton sobre el punto a vigilar... {left}"),
+                false,
+            );
+            return true;
+        }
+        self.color_pick = None;
+        let (x, y) = crate::output::cursor_pos();
+        let Some(rgb) = crate::output::pixel(x, y) else {
+            self.toast("No se pudo leer el color de la pantalla", true);
+            return true;
+        };
+        self.edit_step(i, |st| {
+            if let Action::WaitUntil { cond, .. } = &mut st.action {
+                let (tolerance, appear) = match *cond {
+                    WaitCond::Pixel {
+                        tolerance, appear, ..
+                    } => (tolerance, appear),
+                    _ => (20, true),
+                };
+                *cond = WaitCond::Pixel {
+                    x,
+                    y,
+                    rgb,
+                    tolerance,
+                    appear,
+                };
+            }
+        });
+        self.toast(
+            format!(
+                "Color tomado en {x}, {y}: #{:02X}{:02X}{:02X}",
+                rgb[0], rgb[1], rgb[2]
+            ),
+            false,
+        );
+        true
+    }
+
     fn stop_seq_rec(&mut self) {
         if self.seq_rec.take().is_some() {
             let _ = self.tx.send(EngineMsg::Paused(false));
@@ -1264,6 +1377,9 @@ impl Ctl {
         sync_vec(&self.pressed, pressed);
         g.set_seq_recording(self.seq_rec.is_some());
         if self.tick_seq_rec(&pad) {
+            dirty = true;
+        }
+        if self.tick_color_pick() {
             dirty = true;
         }
         let (lx, ly) = pad.stick(Stick::Left);
@@ -1355,6 +1471,10 @@ impl Ctl {
                         name: format!("{name} (prueba)"),
                         status: Some(self.status.clone()),
                         simulate: self.lib.config.simulate,
+                        pad: Some({
+                            let shared = self.shared.clone();
+                            Arc::new(move || shared.lock().map(|s| s.pad).unwrap_or_default())
+                        }),
                     };
                     let flags = engine::spawn_run(steps.clone(), false, ctx);
                     self.dialog = Dialog::Testing(flags);
@@ -1479,6 +1599,7 @@ pub fn run(
         tray_hint_shown: false,
         touches: Rc::new(VecModel::default()),
         seq_rec: None,
+        color_pick: None,
     }));
 
     {
@@ -1504,6 +1625,8 @@ pub fn run(
         g.set_key_names(ModelRc::from(Rc::new(VecModel::from(keys))));
         let mice: Vec<SharedString> = MouseButton::ALL.iter().map(|b| ss(b.label())).collect();
         g.set_mouse_names(ModelRc::from(Rc::new(VecModel::from(mice))));
+        let buttons: Vec<SharedString> = Button::ALL.iter().map(|b| ss(b.label())).collect();
+        g.set_button_names(ModelRc::from(Rc::new(VecModel::from(buttons))));
         let layers: Vec<SharedString> = std::iter::once(ss("Sin capa"))
             .chain(Button::ALL.iter().map(|b| ss(b.label())))
             .collect();
@@ -1908,7 +2031,8 @@ pub fn run(
             s.run_mode = match m {
                 0 => RunMode::Once,
                 1 => RunMode::RepeatWhileHeld,
-                _ => RunMode::Toggle,
+                2 => RunMode::Toggle,
+                _ => RunMode::Cycle,
             }
         });
     });
@@ -1996,6 +2120,78 @@ pub fn run(
                 *text = t;
             }
         });
+    });
+    on!(ui, ctl, on_step_wcond, |c, i, v| {
+        c.edit_step(i as usize, |st| {
+            if let Action::WaitUntil { cond, .. } = &mut st.action {
+                let (button, pixel) = match *cond {
+                    WaitCond::ButtonUp(b) | WaitCond::ButtonDown(b) => (b, None),
+                    WaitCond::Pixel {
+                        x,
+                        y,
+                        rgb,
+                        tolerance,
+                        ..
+                    } => (Button::Cross, Some((x, y, rgb, tolerance))),
+                };
+                let (x, y, rgb, tolerance) = pixel.unwrap_or((0, 0, [255, 255, 255], 20));
+                *cond = match v {
+                    0 => WaitCond::ButtonUp(button),
+                    1 => WaitCond::ButtonDown(button),
+                    _ => WaitCond::Pixel {
+                        x,
+                        y,
+                        rgb,
+                        tolerance,
+                        appear: v == 2,
+                    },
+                };
+            }
+        });
+    });
+    on!(ui, ctl, on_step_wbutton, |c, i, v| {
+        let Some(&b) = Button::ALL.get(v as usize) else {
+            return;
+        };
+        c.edit_step(i as usize, |st| {
+            if let Action::WaitUntil { cond, .. } = &mut st.action {
+                match cond {
+                    WaitCond::ButtonUp(x) | WaitCond::ButtonDown(x) => *x = b,
+                    WaitCond::Pixel { .. } => {}
+                }
+            }
+        });
+    });
+    on!(ui, ctl, on_step_wtol, |c, i, v| {
+        c.edit_step(i as usize, |st| {
+            if let Action::WaitUntil {
+                cond: WaitCond::Pixel { tolerance, .. },
+                ..
+            } = &mut st.action
+            {
+                *tolerance = v.clamp(0, 255) as u8;
+            }
+        });
+    });
+    on!(ui, ctl, on_step_wtimeout, |c, i, v| {
+        c.edit_step(i as usize, |st| {
+            if let Action::WaitUntil { timeout_ms, .. } = &mut st.action {
+                *timeout_ms = v.max(0) as u32;
+            }
+        });
+    });
+    on!(ui, ctl, on_step_wstop, |c, i, on| {
+        c.edit_step(i as usize, |st| {
+            if let Action::WaitUntil {
+                stop_on_timeout, ..
+            } = &mut st.action
+            {
+                *stop_on_timeout = on;
+            }
+        });
+    });
+    on!(ui, ctl, on_step_pick_color, |c, i| {
+        c.color_pick = Some((i as usize, Instant::now()));
     });
     on!(ui, ctl, on_step_interval, |c, i, v| {
         c.edit_step(i as usize, |st| {

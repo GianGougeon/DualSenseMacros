@@ -9,7 +9,8 @@ use crate::pad::{
     GYRO_PER_DPS, TOUCH_W,
 };
 use crate::script::{
-    Action, GameMode, GyroActivation, GyroMouse, RunMode, Script, Step, StickMouse, TriggerKind,
+    cycle_options, Action, GameMode, GyroActivation, GyroMouse, RunMode, Script, Step, StickMouse,
+    TriggerKind, WaitCond,
 };
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -428,6 +429,38 @@ pub trait Sink {
     fn mouse_move(&mut self, dx: i32, dy: i32);
     fn wheel(&mut self, delta: i32);
     fn text(&mut self, c: char);
+    /// Estado actual del mando (para "Esperar condicion").
+    fn pad(&mut self) -> PadState {
+        PadState::default()
+    }
+    /// Color de un pixel de la pantalla (para "Esperar condicion").
+    fn pixel(&mut self, _x: i32, _y: i32) -> Option<[u8; 3]> {
+        None
+    }
+}
+
+/// De donde sale el estado del mando mientras corre una ejecucion.
+pub type PadSource = Arc<dyn Fn() -> PadState + Send + Sync>;
+
+/// Cada cuanto se revisa una condicion de espera.
+const WAIT_POLL_MS: u64 = 10;
+
+/// Si la condicion de espera ya se cumple.
+fn wait_met<S: Sink>(sink: &mut S, c: &WaitCond) -> bool {
+    match c {
+        WaitCond::ButtonUp(b) => !sink.pad().buttons.has(*b),
+        WaitCond::ButtonDown(b) => sink.pad().buttons.has(*b),
+        WaitCond::Pixel {
+            x,
+            y,
+            rgb,
+            tolerance,
+            appear,
+        } => match sink.pixel(*x, *y) {
+            Some(p) => WaitCond::color_close(p, *rgb, *tolerance) == *appear,
+            None => false,
+        },
+    }
 }
 
 pub struct RealSink;
@@ -597,6 +630,29 @@ pub fn run_steps<S: Sink>(sink: &mut S, steps: &[Step], looped: bool, flags: &Ru
                     }
                     repeats.remove(&i);
                 }
+                Action::WaitUntil {
+                    cond,
+                    timeout_ms,
+                    stop_on_timeout,
+                } => {
+                    let t0 = Instant::now();
+                    let limit = Duration::from_millis(*timeout_ms as u64);
+                    let met = loop {
+                        if wait_met(sink, cond) {
+                            break true;
+                        }
+                        if *timeout_ms > 0 && t0.elapsed() >= limit {
+                            break false;
+                        }
+                        if !output::precise_sleep(Duration::from_millis(WAIT_POLL_MS), cancel) {
+                            break 'outer;
+                        }
+                    };
+                    if !met && *stop_on_timeout {
+                        break 'outer;
+                    }
+                }
+                Action::CycleOption => {}
             }
             i += 1;
         }
@@ -668,6 +724,8 @@ pub struct RunCtx {
     pub status: Option<Arc<Mutex<EngineStatus>>>,
     /// No manda nada al sistema: solo lo anota en el registro.
     pub simulate: bool,
+    /// Estado del mando en vivo (para "Esperar condicion").
+    pub pad: Option<PadSource>,
 }
 
 /// Envuelve un destino real (o ninguno, en simulacion) y anota cada accion.
@@ -732,6 +790,13 @@ impl<S: Sink> Sink for LogSink<S> {
             s.text(c);
         }
         self.log(format!("Escribe '{c}'"));
+    }
+    fn pad(&mut self) -> PadState {
+        self.ctx.pad.as_ref().map(|f| f()).unwrap_or_default()
+    }
+    fn pixel(&mut self, x: i32, y: i32) -> Option<[u8; 3]> {
+        // Leer la pantalla no envia nada, asi que vale tambien en simulacion.
+        output::pixel(x, y)
     }
 }
 
@@ -1080,6 +1145,12 @@ fn engine_loop(
     let mut last_out: Option<OutputState> = None;
     let mut test_triggers: Option<(AdaptiveTriggers, u64)> = None;
     let mut calib = GyroCalib::default();
+    let mut cycles: HashMap<String, usize> = HashMap::new();
+    let live_pad = Arc::new(Mutex::new(PadState::default()));
+    let pad_source: PadSource = {
+        let live = live_pad.clone();
+        Arc::new(move || live.lock().map(|p| *p).unwrap_or_default())
+    };
     let mut gyro_rate = [0.0f32; 3];
     let mut gyro_acc = (0.0f32, 0.0f32);
 
@@ -1088,6 +1159,9 @@ fn engine_loop(
         match msg {
             Ok(EngineMsg::Pad(p)) => {
                 pad = p;
+                if let Ok(mut l) = live_pad.lock() {
+                    *l = p;
+                }
                 gyro_rate = calib.update(p.gyro, start.elapsed().as_millis() as u64);
             }
             Ok(EngineMsg::Scripts(s)) => {
@@ -1198,7 +1272,16 @@ fn engine_loop(
         let script_layers: Vec<Option<Button>> = scripts.iter().map(|s| s.script.layer).collect();
         for ev in eval.update_layered(&triggers, &script_layers, &active, &pad, now_ms) {
             match ev {
-                TrigEvent::Fire(i) => match on_fire(&scripts[i], &mut runs, &status, &settings) {
+                TrigEvent::Fire(i) => match on_fire(
+                    &scripts[i],
+                    &mut FireCtx {
+                        runs: &mut runs,
+                        cycles: &mut cycles,
+                        status: &status,
+                        settings: &settings,
+                        pad: &pad_source,
+                    },
+                ) {
                     Fired::Started => feedback.flash(now_ms),
                     Fired::LoopOn => {
                         feedback.flash(now_ms);
@@ -1264,12 +1347,20 @@ fn effective_mode(s: &Script) -> RunMode {
     }
 }
 
-fn on_fire(
-    s: &EngineScript,
-    runs: &mut HashMap<String, RunFlags>,
-    status: &Arc<Mutex<EngineStatus>>,
-    settings: &EngineSettings,
-) -> Fired {
+/// Lo que necesita `on_fire` ademas del script.
+struct FireCtx<'a> {
+    runs: &'a mut HashMap<String, RunFlags>,
+    /// Proxima opcion de cada script en modo Ciclo.
+    cycles: &'a mut HashMap<String, usize>,
+    status: &'a Arc<Mutex<EngineStatus>>,
+    settings: &'a EngineSettings,
+    pad: &'a PadSource,
+}
+
+fn on_fire(s: &EngineScript, cx: &mut FireCtx) -> Fired {
+    let runs = &mut *cx.runs;
+    let status = cx.status;
+    let settings = cx.settings;
     let mode = effective_mode(&s.script);
     if let Some(r) = runs.get(&s.key) {
         if !r.done.load(Ordering::Relaxed) {
@@ -1280,16 +1371,29 @@ fn on_fire(
             return Fired::Ignored;
         }
     }
-    let looped = mode != RunMode::Once;
+    let (steps, name) = if mode == RunMode::Cycle {
+        let opts = cycle_options(&s.script.steps);
+        if opts.is_empty() {
+            return Fired::Ignored;
+        }
+        let next = cx.cycles.entry(s.key.clone()).or_insert(0);
+        let i = *next % opts.len();
+        *next = (i + 1) % opts.len();
+        (
+            opts[i].clone(),
+            format!("{} (opcion {})", s.script.name, i + 1),
+        )
+    } else {
+        (s.script.steps.clone(), s.script.name.clone())
+    };
+    let looped = matches!(mode, RunMode::RepeatWhileHeld | RunMode::Toggle);
     let ctx = RunCtx {
-        name: s.script.name.clone(),
+        name,
         status: Some(status.clone()),
         simulate: settings.simulate,
+        pad: Some(cx.pad.clone()),
     };
-    runs.insert(
-        s.key.clone(),
-        spawn_run(s.script.steps.clone(), looped, ctx),
-    );
+    runs.insert(s.key.clone(), spawn_run(steps, looped, ctx));
     if mode == RunMode::Toggle {
         Fired::LoopOn
     } else {
@@ -1840,6 +1944,7 @@ mod tests {
             name: "prueba".into(),
             status: Some(status.clone()),
             simulate: true,
+            pad: None,
         };
         let mut sink: LogSink<Rec> = LogSink::new(None, ctx);
         let steps = vec![step(
@@ -2036,7 +2141,7 @@ mod tests {
         let tr: Vec<&TriggerKind> = tr.iter().collect();
         let a = [true];
         let mut e = Evaluator::default();
-        let mut press = |e: &mut Evaluator, b: Button, t: u64| {
+        let press = |e: &mut Evaluator, b: Button, t: u64| {
             let fired = e.update(&tr, &a, &pad(&[b]), t);
             assert!(e.update(&tr, &a, &pad(&[]), t + 50).is_empty());
             fired
@@ -2067,5 +2172,162 @@ mod tests {
             press(&mut e, Button::Square, 5600),
             vec![TrigEvent::Fire(0)]
         );
+    }
+
+    /// Destino de prueba con mando y pantalla falsos que cambian con el tiempo.
+    struct WaitSink {
+        log: Vec<String>,
+        t0: Instant,
+        /// A partir de este momento (ms) el boton Cruz queda suelto y el pixel cambia.
+        change_at: u64,
+    }
+
+    impl Sink for WaitSink {
+        fn key(&mut self, k: Key, down: bool) {
+            if down {
+                self.log.push(k.name().to_string());
+            }
+        }
+        fn mouse_button(&mut self, _: MouseButton, _: bool) {}
+        fn mouse_move(&mut self, _: i32, _: i32) {}
+        fn wheel(&mut self, _: i32) {}
+        fn text(&mut self, _: char) {}
+        fn pad(&mut self) -> PadState {
+            let early = (self.t0.elapsed().as_millis() as u64) < self.change_at;
+            pad(if early { &[Button::Cross] } else { &[] })
+        }
+        fn pixel(&mut self, _: i32, _: i32) -> Option<[u8; 3]> {
+            let early = (self.t0.elapsed().as_millis() as u64) < self.change_at;
+            Some(if early { [10, 10, 10] } else { [250, 0, 0] })
+        }
+    }
+
+    fn wait_sink(change_at: u64) -> WaitSink {
+        WaitSink {
+            log: Vec::new(),
+            t0: Instant::now(),
+            change_at,
+        }
+    }
+
+    #[test]
+    fn waits_until_button_released_and_color_appears() {
+        let steps = vec![
+            step(
+                0,
+                Action::WaitUntil {
+                    cond: WaitCond::ButtonUp(Button::Cross),
+                    timeout_ms: 2000,
+                    stop_on_timeout: true,
+                },
+            ),
+            tap(0x41),
+            step(
+                0,
+                Action::WaitUntil {
+                    cond: WaitCond::Pixel {
+                        x: 5,
+                        y: 5,
+                        rgb: [255, 0, 0],
+                        tolerance: 10,
+                        appear: true,
+                    },
+                    timeout_ms: 2000,
+                    stop_on_timeout: true,
+                },
+            ),
+            tap(0x42),
+        ];
+        let mut sink = wait_sink(80);
+        let t = Instant::now();
+        run_steps(&mut sink, &steps, false, &RunFlags::default());
+        assert_eq!(sink.log, vec!["A", "B"]);
+        assert!(t.elapsed() >= Duration::from_millis(75));
+    }
+
+    #[test]
+    fn wait_timeout_continues_or_stops() {
+        let wait = |stop| {
+            step(
+                0,
+                Action::WaitUntil {
+                    cond: WaitCond::ButtonDown(Button::Circle),
+                    timeout_ms: 30,
+                    stop_on_timeout: stop,
+                },
+            )
+        };
+        let mut sink = wait_sink(0);
+        run_steps(
+            &mut sink,
+            &[wait(false), tap(0x41)],
+            false,
+            &RunFlags::default(),
+        );
+        assert_eq!(sink.log, vec!["A"]);
+        let mut sink = wait_sink(0);
+        run_steps(
+            &mut sink,
+            &[wait(true), tap(0x41)],
+            false,
+            &RunFlags::default(),
+        );
+        assert!(sink.log.is_empty());
+    }
+
+    #[test]
+    fn cycle_runs_next_option_each_time() {
+        let steps = vec![
+            tap(0x31),
+            step(0, Action::CycleOption),
+            tap(0x32),
+            tap(0x33),
+            step(0, Action::CycleOption),
+            step(0, Action::CycleOption),
+            tap(0x34),
+        ];
+        let opts = cycle_options(&steps);
+        assert_eq!(opts.len(), 3);
+        assert_eq!(opts[1].len(), 2);
+
+        let s = EngineScript {
+            key: "g/ciclo".into(),
+            script: Script {
+                enabled: true,
+                run_mode: RunMode::Cycle,
+                steps,
+                ..Default::default()
+            },
+            game: "g".into(),
+            game_mode: GameMode::Always,
+            game_exe: String::new(),
+        };
+        let status = Arc::new(Mutex::new(EngineStatus::default()));
+        let settings = EngineSettings {
+            simulate: true,
+            ..Default::default()
+        };
+        let pad_source: PadSource = Arc::new(PadState::default);
+        let mut runs = HashMap::new();
+        let mut cycles = HashMap::new();
+        let mut names = Vec::new();
+        for _ in 0..4 {
+            let mut cx = FireCtx {
+                runs: &mut runs,
+                cycles: &mut cycles,
+                status: &status,
+                settings: &settings,
+                pad: &pad_source,
+            };
+            assert_eq!(on_fire(&s, &mut cx), Fired::Started);
+            // Espera a que termine para poder dispararlo otra vez.
+            let r = runs.get("g/ciclo").unwrap().clone();
+            while !r.done.load(Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            names.push(cycles["g/ciclo"]);
+        }
+        // Despues de cada disparo queda apuntando a la opcion siguiente (vuelve a la primera).
+        assert_eq!(names, vec![1, 2, 0, 1]);
     }
 }
