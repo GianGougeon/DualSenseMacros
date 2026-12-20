@@ -230,6 +230,10 @@ reglas. Usala bajo tu responsabilidad.
 [MIT](LICENSE). La interfaz está hecha con [Slint](https://slint.dev), bajo su
 licencia Royalty-free.
 
+El dibujo del mando usa contornos de [DSMaster](https://github.com/tassak-dozu/DSMaster) y
+[dualshock-tools](https://github.com/dualshock-tools/dualshock-tools.github.io), ambos MIT
+(ver [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
+
 <div align="center">
 
 [![Made with Slint](https://raw.githubusercontent.com/slint-ui/slint/master/logo/MadeWithSlint-logo-dark.svg)](https://slint.dev)
