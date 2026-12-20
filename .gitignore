@@ -17,7 +17,8 @@ desktop.ini
 # Varios
 *.tmp
 *.log
-.claude/settings.local.json
+.claude/
+CLAUDE.md
 
 # Ejecutable armado por compilar.bat
 /dist

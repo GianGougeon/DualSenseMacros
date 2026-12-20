@@ -40,6 +40,9 @@ organizan por juego y se activan solos cuando ese juego está al frente.
 | <img src="docs/icons/bulb.svg" width="20" align="absmiddle"> | **Luz y vibración** | La barra de luz toma el color del juego y destella al disparar; vibra al prender o apagar un bucle. |
 | <img src="docs/icons/mic-off.svg" width="20" align="absmiddle"> | **LED de mute** | Se enciende con las macros en pausa. La barra parpadea en rojo con poca batería. |
 | <img src="docs/icons/mouse.svg" width="20" align="absmiddle"> | **Stick como ratón** | Por juego, con velocidad, zona muerta y curva. |
+| <img src="docs/icons/trigger.svg" width="20" align="absmiddle"> | **Gatillos adaptativos** | Resistencia en L2 y R2 por juego (suave, fuerte, arma, arco, vibración) y un golpe al disparar una macro. |
+| <img src="docs/icons/gyro.svg" width="20" align="absmiddle"> | **Giroscopio** | Inclinar el mando mueve el ratón (siempre, al mantener un botón o con un dedo en el touchpad), con corrección de deriva. |
+| <img src="docs/icons/target.svg" width="20" align="absmiddle"> | **Zonas muertas** | Para sticks y gatillos gastados, con una pantalla que muestra el valor real y el corregido en vivo. |
 
 ### <img src="docs/icons/zap.svg" width="22" align="absmiddle"> Disparadores
 
@@ -50,6 +53,9 @@ organizan por juego y se activan solos cuando ese juego está al frente.
 | <img src="docs/icons/double.svg" width="20" align="absmiddle"> | **Doble toque / al soltar** | Para combos rápidos o acciones al levantar el dedo. |
 | <img src="docs/icons/joystick.svg" width="20" align="absmiddle"> | **Stick y gatillos** | Stick hacia una de 8 direcciones, o gatillo pasando un umbral. |
 | <img src="docs/icons/swipe.svg" width="20" align="absmiddle"> | **Touchpad** | Deslizar en 4 direcciones, tocar o hacer clic de cada lado. |
+| <img src="docs/icons/sequence.svg" width="20" align="absmiddle"> | **Secuencia** | Botones en orden dentro de un tiempo, como en un juego de pelea (`Abajo > Derecha > Cuadrado`). Se graba desde el mando. |
+| <img src="docs/icons/gyro.svg" width="20" align="absmiddle"> | **Movimiento** | Sacudir el mando o inclinarlo hacia un lado. |
+| <img src="docs/icons/shift.svg" width="20" align="absmiddle"> | **Capas** | "Solo mientras mantengo Mute": el mismo botón dispara otro script con la capa apretada. |
 
 ### <img src="docs/icons/layers.svg" width="22" align="absmiddle"> Pasos de una macro
 
@@ -62,9 +68,21 @@ organizan por juego y se activan solos cuando ese juego está al frente.
 | <img src="docs/icons/shuffle.svg" width="20" align="absmiddle"> | **Variación aleatoria** | ± milisegundos por paso para que no sea siempre idéntico. |
 | <img src="docs/icons/clipboard.svg" width="20" align="absmiddle"> | **Plantillas** | Turbo, mantener tecla, spam on/off y escribir un mensaje. |
 | <img src="docs/icons/record.svg" width="20" align="absmiddle"> | **Grabación** | Del mando (con tiempos reales), del teclado y ratón, o captura de una tecla. |
+| <img src="docs/icons/hourglass.svg" width="20" align="absmiddle"> | **Esperar condición** | Hasta soltar o apretar un botón, o hasta que un punto de la pantalla cambie de color. |
+| <img src="docs/icons/profiles.svg" width="20" align="absmiddle"> | **Cambiar perfil** | Pasa al perfil siguiente, al anterior o a uno con nombre. |
+| <img src="docs/icons/timeline.svg" width="20" align="absmiddle"> | **Línea de tiempo** | Debajo de los pasos, cada tecla como una barra según cuándo se aprieta y cuánto dura. |
 
-Cada macro corre **una vez**, **mientras mantenés** o en **bucle on/off**, con la
-opción de cortar al soltar sin dejar teclas trabadas.
+Cada macro corre **una vez**, **mientras mantenés**, en **bucle on/off** o en
+**ciclo** <img src="docs/icons/cycle.svg" width="20" align="absmiddle"> (cada toque hace la opción siguiente: arma 1, arma 2, arma 3...),
+con la opción de cortar al soltar sin dejar teclas trabadas.
+
+### <img src="docs/icons/profiles.svg" width="22" align="absmiddle"> Organización
+
+| | | |
+| :-: | --- | --- |
+| <img src="docs/icons/profiles.svg" width="20" align="absmiddle"> | **Perfiles por juego** | Por ejemplo "A pie" y "En auto": cada script elige su perfil y se cambia con un combo del mando. |
+| <img src="docs/icons/share.svg" width="20" align="absmiddle"> | **Exportar e importar** | Un juego o un script en un archivo `.dsmacros`. Al importar nunca se pisa nada: lo repetido queda como "(2)". |
+| <img src="docs/icons/search.svg" width="20" align="absmiddle"> | **Buscador y atajos** | Filtra por nombre o botón. Ctrl+N, Ctrl+D, Supr, Ctrl+F, F5 y Ctrl+Z (también deshace cambios del editor). |
 
 ### <img src="docs/icons/shield.svg" width="22" align="absmiddle"> Seguridad y comodidad
 
@@ -73,6 +91,8 @@ opción de cortar al soltar sin dejar teclas trabadas.
 | <img src="docs/icons/stop.svg" width="20" align="absmiddle"> | **Parada de emergencia** | Mantener PS un segundo corta todas las macros. |
 | <img src="docs/icons/flask.svg" width="20" align="absmiddle"> | **Modo simulación** | No manda nada y muestra en el registro qué habría hecho. |
 | <img src="docs/icons/alert.svg" width="20" align="absmiddle"> | **Avisos** | Si el juego corre como administrador o si dos scripts usan el mismo disparador. |
+| <img src="docs/icons/activity.svg" width="20" align="absmiddle"> | **En vivo** | El script que se dispara se ilumina en la lista; si dos se disparan juntos, avisa cuáles chocan. |
+| <img src="docs/icons/message.svg" width="20" align="absmiddle"> | **Aviso en pantalla** | Un cartel chico sobre el juego (bucles, perfiles, parada). Se activa o apaga en Ajustes, con su esquina. |
 | <img src="docs/icons/undo.svg" width="20" align="absmiddle"> | **Deshacer** | Al borrar aparece "Deshacer" por un minuto; lo borrado queda 7 días en la papelera. |
 | <img src="docs/icons/pin.svg" width="20" align="absmiddle"> | **Bandeja del sistema** | Cerrar la ventana la deja funcionando junto al reloj; una sola instancia. |
 | <img src="docs/icons/power.svg" width="20" align="absmiddle"> | **Inicio con Windows** | Opcional, arrancando minimizada. |
@@ -123,8 +143,9 @@ Documentos\DualSense Macros\
 └── .papelera\           lo borrado, 7 días
 ```
 
-Para compartir tus macros, copiá la carpeta del juego en la de otra persona y
-tocá recargar en la app.
+Para compartir tus macros, tocá **Exportar** en el juego o en un script y pasá
+el archivo `.dsmacros`; la otra persona lo abre con el botón de importar de la
+barra lateral.
 
 <a name="compilar"></a>
 
@@ -156,7 +177,9 @@ cargo test
 | `src/output.rs` | Envío de teclado y ratón con `SendInput` |
 | `src/script.rs` | Modelo de scripts, guardado por juego y papelera |
 | `src/engine.rs` | Evalúa disparadores y ejecuta secuencias |
-| `src/feedback.rs` | Decide la luz y la vibración del mando |
+| `src/feedback.rs` | Decide la luz, la vibración y los gatillos del mando |
+| `src/overlay.rs` | Aviso en pantalla sobre el juego |
+| `src/filedialog.rs` | Diálogos de Windows para exportar e importar |
 | `src/foreground.rs` | Detecta el `.exe` en primer plano |
 | `src/tray.rs` | Ícono de la bandeja, instancia única e inicio con Windows |
 | `src/recorder.rs` | Grabación del mando y del teclado/ratón |
