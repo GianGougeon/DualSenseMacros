@@ -261,6 +261,14 @@ export component Dialogs inherits Rectangle {
                 }
             }
             // 9 / 10: nombre de juego
+            // 13: importar un juego que ya existe
+            if App.dialog == 13 : HorizontalLayout {
+                spacing: 8px;
+                alignment: end;
+                ActionButton { text: "Cancelar"; clicked => { App.dialog-cancel(); } }
+                ActionButton { text: "Agregar a " + App.import-target; clicked => { App.import-choice(0); } }
+                ActionButton { icon: "\u{E710}"; text: "Crear juego nuevo"; primary: true; clicked => { App.import-choice(1); } }
+            }
             if App.dialog == 9 || App.dialog == 10 : VerticalLayout {
                 spacing: 14px;
                 LineEdit {

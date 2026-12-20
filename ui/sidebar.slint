@@ -135,6 +135,11 @@ export component Sidebar inherits Rectangle {
                 horizontal-stretch: 1;
             }
             IconButton {
+                icon: "\u{E896}";
+                hint: "Importar juego o script (.dsmacros)";
+                clicked => { App.import-file(); }
+            }
+            IconButton {
                 icon: "\u{E710}";
                 hint: "Nuevo juego";
                 clicked => { App.ask-new-game(); }

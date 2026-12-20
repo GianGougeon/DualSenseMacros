@@ -311,6 +311,13 @@ export global App {
     callback delete-profile(int);
     callback set-script-profile(int);
     callback step-profile(int, int);
+    // Exportar e importar archivos .dsmacros.
+    callback export-game();
+    callback export-script();
+    callback import-file();
+    // Importar un juego que ya existe: 0 agregar a ese juego, 1 crear uno nuevo.
+    callback import-choice(int);
+    in property <string> import-target;
     callback pad-click(int);
     callback take-from-pad();
     callback clear-combo();

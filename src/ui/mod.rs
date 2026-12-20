@@ -86,6 +86,8 @@ enum Dialog {
     Templates,
     /// Nombre de un perfil nuevo (None) o a renombrar (Some(indice)).
     ProfileName(usize, Option<usize>),
+    /// Se importa un juego que ya existe (indice del existente).
+    ImportChoice(Box<crate::script::ExportFile>, usize),
 }
 
 impl Dialog {
@@ -104,6 +106,7 @@ impl Dialog {
             Dialog::Settings => 11,
             Dialog::Templates => 12,
             Dialog::ProfileName(..) => 10,
+            Dialog::ImportChoice(..) => 13,
         }
     }
 }
@@ -1377,6 +1380,14 @@ impl Ctl {
                 "Por ejemplo: A pie, En auto, Menu.".into(),
             ),
             Dialog::ProfileName(_, Some(_)) => ("Renombrar perfil".into(), String::new()),
+            Dialog::ImportChoice(f, _) => (
+                "Importar juego".into(),
+                format!(
+                    "Ya tenes un juego llamado \"{}\". Podes agregarle los {} scripts del archivo (los nombres repetidos quedan con (2)) o crear un juego nuevo aparte.",
+                    f.game.as_ref().map_or("", |g| g.name.as_str()),
+                    f.scripts.len()
+                ),
+            ),
             Dialog::Settings => ("Ajustes".into(), String::new()),
             Dialog::Templates => (
                 "Plantillas".into(),
@@ -1392,6 +1403,9 @@ impl Ctl {
             g.set_dialog(code);
             g.set_dialog_title(ss(title));
             g.set_dialog_text(ss(text));
+        }
+        if let Dialog::ImportChoice(_, gi) = &self.dialog {
+            g.set_import_target(ss(&self.lib.games[*gi].name));
         }
         if let Dialog::Settings = self.dialog {
             sync_vec(&self.settings, self.setting_rows());
@@ -1425,6 +1439,55 @@ impl Ctl {
     }
 
     /// Barra de "Deshacer": el ultimo borrado y cuanto tiempo le queda.
+    /// Pregunta donde guardar y escribe el archivo .dsmacros.
+    fn export_to(&mut self, name: &str, file: &crate::script::ExportFile) {
+        let Some(path) = crate::filedialog::save(
+            "Exportar",
+            name,
+            "DualSense Macros",
+            crate::script::EXPORT_EXT,
+        ) else {
+            return;
+        };
+        match crate::script::write_export(&path, file) {
+            Ok(()) => self.toast(
+                format!(
+                    "Exportado: {}",
+                    path.file_name()
+                        .map_or_else(String::new, |n| n.to_string_lossy().into())
+                ),
+                false,
+            ),
+            Err(e) => self.toast(format!("No se pudo guardar: {e}"), true),
+        }
+    }
+
+    fn import_into(&mut self, gi: usize, scripts: Vec<Script>) {
+        let r = self.lib.import_scripts(gi, scripts);
+        if let Some(n) = self.report(r) {
+            self.select_game(gi);
+            self.expanded.insert(self.lib.games[gi].name.clone());
+            self.sync_engine();
+            self.toast(
+                format!("Se importaron {n} scripts en {}", self.lib.games[gi].name),
+                false,
+            );
+        }
+    }
+
+    fn import_new_game(&mut self, file: crate::script::ExportFile) {
+        let r = self.lib.import_game(file);
+        if let Some(gi) = self.report(r) {
+            self.select_game(gi);
+            self.expanded.insert(self.lib.games[gi].name.clone());
+            self.sync_engine();
+            self.toast(
+                format!("Juego importado: {}", self.lib.games[gi].name),
+                false,
+            );
+        }
+    }
+
     /// Nombre del perfil activo de un juego (si tiene perfiles).
     fn active_profile(&self, gi: usize) -> Option<&str> {
         let g = &self.lib.games[gi];
@@ -2153,6 +2216,59 @@ pub fn run(
                 *t = target;
             }
         });
+    });
+    on!(ui, ctl, on_export_game, |c| {
+        let Some(gi) = c.sel_game else { return };
+        let name = format!("{}.{}", c.lib.games[gi].name, crate::script::EXPORT_EXT);
+        let file = c.lib.export_game(gi);
+        c.export_to(&name, &file);
+    });
+    on!(ui, ctl, on_export_script, |c| {
+        let Some((gi, si)) = c.cur() else { return };
+        let name = format!(
+            "{}.{}",
+            c.lib.games[gi].scripts[si]
+                .name
+                .replace(['\\', '/', ':', '*', '?', '"', '<', '>', '|'], "_"),
+            crate::script::EXPORT_EXT
+        );
+        let file = c.lib.export_script(gi, si);
+        c.export_to(&name, &file);
+    });
+    on!(ui, ctl, on_import_file, |c| {
+        let Some(path) = crate::filedialog::open(
+            "Importar scripts",
+            "DualSense Macros",
+            crate::script::EXPORT_EXT,
+        ) else {
+            return;
+        };
+        let file = match crate::script::read_export(&path) {
+            Ok(f) => f,
+            Err(e) => {
+                c.toast(format!("No se pudo leer el archivo: {e}"), true);
+                return;
+            }
+        };
+        match &file.game {
+            Some(g) => match c.lib.games.iter().position(|x| x.name == g.name) {
+                Some(existing) => c.dialog = Dialog::ImportChoice(Box::new(file), existing),
+                None => c.import_new_game(file),
+            },
+            None => match c.sel_game {
+                Some(gi) => c.import_into(gi, file.scripts),
+                None => c.toast("Elegi un juego para importar el script", true),
+            },
+        }
+    });
+    on!(ui, ctl, on_import_choice, |c, which| {
+        if let Dialog::ImportChoice(file, gi) = std::mem::replace(&mut c.dialog, Dialog::None) {
+            if which == 0 {
+                c.import_into(gi, file.scripts);
+            } else {
+                c.import_new_game(*file);
+            }
+        }
     });
     on!(ui, ctl, on_undo_shortcut, |c| {
         c.undo_shortcut();

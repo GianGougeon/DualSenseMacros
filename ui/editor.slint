@@ -136,6 +136,11 @@ component GameCard inherits Card {
                 clicked => { App.new-script(); }
             }
             ActionButton {
+                icon: "\u{EDE1}";
+                text: "Exportar";
+                clicked => { App.export-game(); }
+            }
+            ActionButton {
                 icon: "\u{E70F}";
                 text: "Renombrar";
                 clicked => { App.ask-rename-game(); }
@@ -388,6 +393,12 @@ component ScriptHeader inherits Card {
             icon: "\u{E8C8}";
             hint: "Duplicar script";
             clicked => { App.duplicate-script(); }
+        }
+        IconButton {
+            y: (parent.height - self.height) / 2;
+            icon: "\u{EDE1}";
+            hint: "Exportar script a un archivo";
+            clicked => { App.export-script(); }
         }
         IconButton {
             y: (parent.height - self.height) / 2;

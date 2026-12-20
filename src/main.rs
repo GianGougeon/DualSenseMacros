@@ -2,6 +2,7 @@
 
 mod engine;
 mod feedback;
+mod filedialog;
 mod foreground;
 mod hid;
 mod keys;

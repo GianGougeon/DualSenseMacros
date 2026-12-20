@@ -829,6 +829,120 @@ impl Library {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Exportar e importar (.dsmacros)
+// ---------------------------------------------------------------------------
+
+/// Extension de los archivos para compartir scripts.
+pub const EXPORT_EXT: &str = "dsmacros";
+
+/// Contenido de un archivo .dsmacros: un juego entero o solo scripts.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExportFile {
+    pub version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub game: Option<ExportGame>,
+    #[serde(default)]
+    pub scripts: Vec<Script>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExportGame {
+    pub name: String,
+    #[serde(default)]
+    pub config: GameConfig,
+}
+
+/// Devuelve `base` o "base (2)", "base (3)"... el primero que no este en `taken`.
+pub fn unique_name(base: &str, taken: &[&str]) -> String {
+    if !taken.contains(&base) {
+        return base.to_string();
+    }
+    (2..)
+        .map(|n| format!("{base} ({n})"))
+        .find(|c| !taken.contains(&c.as_str()))
+        .unwrap_or_else(|| base.to_string())
+}
+
+impl Library {
+    pub fn export_game(&self, gi: usize) -> ExportFile {
+        let g = &self.games[gi];
+        ExportFile {
+            version: 1,
+            game: Some(ExportGame {
+                name: g.name.clone(),
+                config: g.config.clone(),
+            }),
+            scripts: g.scripts.clone(),
+        }
+    }
+
+    pub fn export_script(&self, gi: usize, si: usize) -> ExportFile {
+        ExportFile {
+            version: 1,
+            game: None,
+            scripts: vec![self.games[gi].scripts[si].clone()],
+        }
+    }
+
+    /// Agrega scripts a un juego sin pisar nada: los nombres repetidos pasan a "Nombre (2)".
+    /// Devuelve cuantos se agregaron.
+    pub fn import_scripts(&mut self, gi: usize, scripts: Vec<Script>) -> io::Result<usize> {
+        let mut n = 0;
+        for mut s in scripts {
+            let taken: Vec<String> = self.games[gi]
+                .scripts
+                .iter()
+                .map(|x| x.name.clone())
+                .collect();
+            let taken: Vec<&str> = taken.iter().map(String::as_str).collect();
+            s.name = unique_name(&s.name, &taken);
+            s.file.clear();
+            // Un perfil que el juego no tiene se agrega, para que el script siga funcionando.
+            if let Some(p) = &s.profile {
+                if !self.games[gi].config.profiles.contains(p) {
+                    self.games[gi].config.profiles.push(p.clone());
+                    self.save_game_config(gi)?;
+                }
+            }
+            self.add_script(gi, s)?;
+            n += 1;
+        }
+        Ok(n)
+    }
+
+    /// Crea un juego nuevo con la configuracion y los scripts del archivo
+    /// (si el nombre ya existe queda "Nombre (2)"). Devuelve su indice.
+    pub fn import_game(&mut self, file: ExportFile) -> io::Result<usize> {
+        let eg = file.game.unwrap_or(ExportGame {
+            name: "Importado".into(),
+            config: GameConfig::default(),
+        });
+        let gi = self.create_game(&eg.name)?;
+        self.games[gi].config = eg.config;
+        self.save_game_config(gi)?;
+        self.import_scripts(gi, file.scripts)?;
+        Ok(gi)
+    }
+}
+
+/// Guarda un archivo .dsmacros.
+pub fn write_export(path: &Path, file: &ExportFile) -> io::Result<()> {
+    let text = serde_json::to_string_pretty(file).map_err(io::Error::other)?;
+    std::fs::write(path, text)
+}
+
+/// Lee un archivo .dsmacros.
+pub fn read_export(path: &Path) -> io::Result<ExportFile> {
+    let text = std::fs::read_to_string(path)?;
+    serde_json::from_str(&text).map_err(|e| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("archivo no valido: {e}"),
+        )
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -996,5 +1110,56 @@ mod tests {
         assert!(!root.join(TRASH_DIR).join("1000").exists());
         assert!(root.join(TRASH_DIR).join(&fresh).exists());
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn export_import_never_overwrites() {
+        let root = temp_root("export");
+        let mut lib = Library::load(root.clone()).unwrap();
+        let gi = lib.create_game("GTA 6").unwrap();
+        lib.games[gi].config.exe = "GTA6.exe".into();
+        lib.games[gi].config.profiles = vec!["A pie".into()];
+        lib.save_game_config(gi).unwrap();
+        let mut s = Script {
+            name: "Correr".into(),
+            ..Default::default()
+        };
+        s.profile = Some("A pie".into());
+        lib.add_script(gi, s).unwrap();
+
+        let path = root.join(format!("gta.{EXPORT_EXT}"));
+        write_export(&path, &lib.export_game(gi)).unwrap();
+        let file = read_export(&path).unwrap();
+        assert_eq!(file.game.as_ref().unwrap().name, "GTA 6");
+
+        // Como juego nuevo: "GTA 6 (2)" con su configuracion; el original queda igual.
+        let g2 = lib.import_game(file.clone()).unwrap();
+        assert_eq!(lib.games[g2].name, "GTA 6 (2)");
+        assert_eq!(lib.games[g2].config.exe, "GTA6.exe");
+        assert_eq!(lib.games[g2].scripts.len(), 1);
+        let orig = lib.games.iter().position(|g| g.name == "GTA 6").unwrap();
+        assert_eq!(lib.games[orig].scripts.len(), 1);
+
+        // Dentro del mismo juego: el script repetido pasa a "Correr (2)".
+        lib.import_scripts(orig, file.scripts.clone()).unwrap();
+        let names: Vec<&str> = lib.games[orig]
+            .scripts
+            .iter()
+            .map(|s| s.name.as_str())
+            .collect();
+        assert!(names.contains(&"Correr") && names.contains(&"Correr (2)"));
+
+        // Todo quedo guardado en disco.
+        let again = Library::load(root.clone()).unwrap();
+        let o = again.games.iter().find(|g| g.name == "GTA 6").unwrap();
+        assert_eq!(o.scripts.len(), 2);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn unique_names() {
+        assert_eq!(unique_name("A", &[]), "A");
+        assert_eq!(unique_name("A", &["A"]), "A (2)");
+        assert_eq!(unique_name("A", &["A", "A (2)"]), "A (3)");
     }
 }
