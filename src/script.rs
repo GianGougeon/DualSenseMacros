@@ -419,6 +419,34 @@ pub struct AppConfig {
     pub battery_warning: bool,
     /// Golpe de vibracion en los gatillos al disparar una macro.
     pub trigger_kick: bool,
+    /// Aviso en pantalla sobre el juego.
+    pub overlay: OverlayConfig,
+}
+
+/// Aviso en pantalla: si esta encendido, donde aparece y para que eventos.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OverlayConfig {
+    pub enabled: bool,
+    pub corner: crate::overlay::Corner,
+    /// Cada vez que se dispara un script (puede ser mucho en juegos rapidos).
+    pub on_fire: bool,
+    /// Al encender o apagar un bucle, y en la parada de emergencia.
+    pub on_loop: bool,
+    /// Al cambiar de perfil.
+    pub on_profile: bool,
+}
+
+impl Default for OverlayConfig {
+    fn default() -> Self {
+        OverlayConfig {
+            enabled: true,
+            corner: crate::overlay::Corner::TopRight,
+            on_fire: false,
+            on_loop: true,
+            on_profile: true,
+        }
+    }
 }
 
 impl Default for AppConfig {
@@ -435,6 +463,7 @@ impl Default for AppConfig {
             mute_led_paused: true,
             battery_warning: true,
             trigger_kick: true,
+            overlay: OverlayConfig::default(),
         }
     }
 }

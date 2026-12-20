@@ -9,8 +9,8 @@ use crate::pad::{
     GYRO_PER_DPS, TOUCH_W,
 };
 use crate::script::{
-    cycle_options, Action, GameMode, GyroActivation, GyroMouse, RunMode, Script, Step, StickMouse,
-    TriggerKind, WaitCond,
+    cycle_options, Action, GameMode, GyroActivation, GyroMouse, OverlayConfig, RunMode, Script,
+    Step, StickMouse, TriggerKind, WaitCond,
 };
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -1023,6 +1023,28 @@ pub struct EngineSettings {
     pub simulate: bool,
     /// Usos de la luz y la vibracion del mando.
     pub feedback: FeedbackSettings,
+    /// Aviso en pantalla.
+    pub overlay: OverlayConfig,
+}
+
+/// Que evento produjo un aviso en pantalla.
+#[derive(Clone, Copy)]
+enum NoticeKind {
+    Fire,
+    Loop,
+    Profile,
+}
+
+/// Muestra un aviso en pantalla si esta encendido para ese tipo de evento.
+fn notice(o: &OverlayConfig, kind: NoticeKind, text: String) {
+    let wanted = match kind {
+        NoticeKind::Fire => o.on_fire,
+        NoticeKind::Loop => o.on_loop,
+        NoticeKind::Profile => o.on_profile,
+    };
+    if o.enabled && wanted {
+        crate::overlay::show(text, o.corner);
+    }
 }
 
 impl Default for EngineSettings {
@@ -1031,6 +1053,7 @@ impl Default for EngineSettings {
             estop: true,
             simulate: false,
             feedback: FeedbackSettings::default(),
+            overlay: OverlayConfig::default(),
         }
     }
 }
@@ -1391,6 +1414,11 @@ fn engine_loop(
             }
             push_log(&status, "Mando", "Parada de emergencia".into());
             feedback.pulse(now_ms, 2);
+            notice(
+                &settings.overlay,
+                NoticeKind::Loop,
+                "Parada de emergencia".into(),
+            );
         }
 
         // Stick como raton: el primer juego activo que lo tenga encendido.
@@ -1468,12 +1496,31 @@ fn engine_loop(
                         pad: &pad_source,
                     },
                 ) {
-                    Fired::Started => feedback.flash(now_ms),
+                    Fired::Started => {
+                        feedback.flash(now_ms);
+                        notice(
+                            &settings.overlay,
+                            NoticeKind::Fire,
+                            scripts[i].script.name.clone(),
+                        );
+                    }
                     Fired::LoopOn => {
                         feedback.flash(now_ms);
                         feedback.pulse(now_ms, 1);
+                        notice(
+                            &settings.overlay,
+                            NoticeKind::Loop,
+                            format!("Bucle encendido: {}", scripts[i].script.name),
+                        );
                     }
-                    Fired::LoopOff => feedback.pulse(now_ms, 2),
+                    Fired::LoopOff => {
+                        feedback.pulse(now_ms, 2);
+                        notice(
+                            &settings.overlay,
+                            NoticeKind::Loop,
+                            format!("Bucle apagado: {}", scripts[i].script.name),
+                        );
+                    }
                     Fired::Ignored => {}
                 },
                 TrigEvent::End(i) => on_end(&scripts[i], &runs),

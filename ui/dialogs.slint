@@ -1,8 +1,8 @@
 // Dialogos modales, selector de teclas y avisos flotantes.
 
-import { LineEdit, ListView, Switch } from "std-widgets.slint";
+import { CheckBox, LineEdit, ListView, ScrollView, Switch } from "std-widgets.slint";
 import { App, Theme, SettingRow, LogRow, TemplateRow } from "state.slint";
-import { ActionButton, Card, Icon, IconButton, PulseDot } from "widgets.slint";
+import { ActionButton, Card, Icon, IconButton, PulseDot, Segmented } from "widgets.slint";
 import { Controller } from "controller.slint";
 
 component Backdrop inherits Rectangle {
@@ -173,7 +173,60 @@ export component Dialogs inherits Rectangle {
             // 11: ajustes
             if App.dialog == 11 : VerticalLayout {
                 spacing: 4px;
-                for st in App.settings : SettingLine { item: st; }
+                ScrollView {
+                    // La lista se desplaza si la ventana es baja.
+                    height: min(list.preferred-height, root.height - 220px);
+                    list := VerticalLayout {
+                        spacing: 4px;
+                        for st in App.settings : VerticalLayout {
+                            spacing: 4px;
+                            SettingLine { item: st; }
+                            // Opciones del aviso en pantalla, debajo de su interruptor.
+                            if st.id == "overlay" && App.ov-on : VerticalLayout {
+                                padding-left: 10px;
+                                padding-right: 10px;
+                                padding-bottom: 8px;
+                                spacing: 8px;
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    alignment: start;
+                                    Text { text: "Esquina:"; color: Theme.text-dim; font-size: 12px; vertical-alignment: center; }
+                                    Segmented {
+                                        options: ["Arriba izq.", "Arriba der.", "Abajo izq.", "Abajo der."];
+                                        segment-width: 92px;
+                                        current: App.ov-corner;
+                                        picked(i) => { App.set-ov-corner(i); }
+                                    }
+                                    ActionButton {
+                                        icon: "\u{E768}";
+                                        text: "Probar";
+                                        clicked => { App.test-overlay(); }
+                                    }
+                                }
+                                HorizontalLayout {
+                                    spacing: 14px;
+                                    alignment: start;
+                                    Text { text: "Mostrar:"; color: Theme.text-dim; font-size: 12px; vertical-alignment: center; }
+                                    CheckBox {
+                                        text: "Bucles y parada";
+                                        checked: App.ov-loop;
+                                        toggled => { App.set-setting("ov_loop", self.checked); }
+                                    }
+                                    CheckBox {
+                                        text: "Cambio de perfil";
+                                        checked: App.ov-profile;
+                                        toggled => { App.set-setting("ov_profile", self.checked); }
+                                    }
+                                    CheckBox {
+                                        text: "Cada disparo";
+                                        checked: App.ov-fire;
+                                        toggled => { App.set-setting("ov_fire", self.checked); }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 HorizontalLayout {
                     alignment: end;
                     padding-top: 10px;

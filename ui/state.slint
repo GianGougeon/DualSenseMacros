@@ -254,6 +254,14 @@ export global App {
     callback clash-go(int);
     // Ctrl+Z: deshace un borrado (si esta el aviso) o el ultimo cambio del editor.
     callback undo-shortcut();
+    // Aviso en pantalla (Ajustes).
+    in property <bool> ov-on;
+    in property <int> ov-corner;
+    in property <bool> ov-fire;
+    in property <bool> ov-loop;
+    in property <bool> ov-profile;
+    callback set-ov-corner(int);
+    callback test-overlay();
     // Buscador de la barra lateral.
     callback search-changed(string);
     in property <bool> searching;

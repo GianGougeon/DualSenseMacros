@@ -331,6 +331,7 @@ fn engine_settings(c: &crate::script::AppConfig) -> engine::EngineSettings {
             battery: c.battery_warning,
             trigger_kick: c.trigger_kick,
         },
+        overlay: c.overlay,
     }
 }
 
@@ -747,6 +748,12 @@ impl Ctl {
                 c.trigger_kick,
             ),
             row(
+                "overlay",
+                "Aviso en pantalla",
+                "Un cartel chico sobre el juego que se desvanece solo. No se ve en pantalla completa exclusiva: usa ventana sin bordes en el juego.",
+                c.overlay.enabled,
+            ),
+            row(
                 "close_to_tray",
                 "Cerrar a la bandeja",
                 "Al cerrar la ventana la app sigue funcionando junto al reloj. Para salir, usa Salir en el icono.",
@@ -772,6 +779,10 @@ impl Ctl {
             "mute_led" => c.mute_led_paused = on,
             "battery" => c.battery_warning = on,
             "trigger_kick" => c.trigger_kick = on,
+            "overlay" => c.overlay.enabled = on,
+            "ov_fire" => c.overlay.on_fire = on,
+            "ov_loop" => c.overlay.on_loop = on,
+            "ov_profile" => c.overlay.on_profile = on,
             "autostart" => {
                 let r = tray::set_autostart(on);
                 self.report(r);
@@ -1311,6 +1322,17 @@ impl Ctl {
         }
         if let Dialog::Settings = self.dialog {
             sync_vec(&self.settings, self.setting_rows());
+            let o = self.lib.config.overlay;
+            g.set_ov_on(o.enabled);
+            g.set_ov_corner(
+                crate::overlay::Corner::ALL
+                    .iter()
+                    .position(|c| *c == o.corner)
+                    .unwrap_or(1) as i32,
+            );
+            g.set_ov_fire(o.on_fire);
+            g.set_ov_loop(o.on_loop);
+            g.set_ov_profile(o.on_profile);
         }
         if let Dialog::Mapping(m) = &self.dialog {
             let rows = m
@@ -1866,6 +1888,21 @@ pub fn run(
     });
     on!(ui, ctl, on_set_setting, |c, id, on| {
         c.set_setting(id.as_str(), on);
+    });
+    on!(ui, ctl, on_set_ov_corner, |c, i| {
+        if let Some(&corner) = crate::overlay::Corner::ALL.get(i as usize) {
+            c.lib.config.overlay.corner = corner;
+            let r = c.lib.save_config();
+            c.report(r);
+            c.sync_settings();
+            crate::overlay::show("Aviso en pantalla: aca aparece", corner);
+        }
+    });
+    on!(ui, ctl, on_test_overlay, |c| {
+        crate::overlay::show(
+            "Aviso de prueba: Bucle encendido",
+            c.lib.config.overlay.corner,
+        );
     });
     on!(ui, ctl, on_toggle_simulate, |c, on| {
         c.lib.config.simulate = on;

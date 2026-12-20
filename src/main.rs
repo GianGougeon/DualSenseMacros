@@ -6,6 +6,7 @@ mod foreground;
 mod hid;
 mod keys;
 mod output;
+mod overlay;
 mod pad;
 mod recorder;
 mod script;
