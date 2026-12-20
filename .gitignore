@@ -19,6 +19,9 @@ desktop.ini
 *.log
 .claude/
 CLAUDE.md
+THIRD_PARTY_NOTICES.md
+test.bat
+.github/
 
 # Ejecutable armado por compilar.bat
 /dist

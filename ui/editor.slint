@@ -218,6 +218,14 @@ component GameCard inherits Card {
                     clicked => { App.set-game-light(i); }
                 }
             }
+            Rectangle { width: 12px; }
+            Label { text: "Modo:"; }
+            IndexCombo {
+                width: 190px;
+                model: App.light-modes;
+                source: App.game-light-mode;
+                picked(i) => { App.set-game-light-mode(i); }
+            }
             Rectangle { horizontal-stretch: 1; }
         }
         HorizontalLayout {
@@ -243,6 +251,49 @@ component GameCard inherits Card {
                 enabled: App.game-l2 != 0 || App.game-r2 != 0;
                 clicked => { App.test-triggers(); }
             }
+            Rectangle { horizontal-stretch: 1; }
+        }
+        // Valores del preajuste "Personalizado" (el ultimo de la lista).
+        if App.game-l2 == 9 || App.game-r2 == 9 : HorizontalLayout {
+            spacing: 12px;
+            Label { text: "Personalizado:"; }
+            if App.game-l2 == 9 : Label { text: "L2 desde"; color: Theme.text; }
+            if App.game-l2 == 9 : NumField {
+                y: (parent.height - self.height) / 2;
+                width: 80px;
+                minimum: 0;
+                maximum: 9;
+                source: App.game-l2-start;
+                edited(v) => { App.set-game-custom(false, v, App.game-l2-force); }
+            }
+            if App.game-l2 == 9 : Label { text: "fuerza"; color: Theme.text; }
+            if App.game-l2 == 9 : NumField {
+                y: (parent.height - self.height) / 2;
+                width: 80px;
+                minimum: 1;
+                maximum: 8;
+                source: App.game-l2-force;
+                edited(v) => { App.set-game-custom(false, App.game-l2-start, v); }
+            }
+            if App.game-r2 == 9 : Label { text: "R2 desde"; color: Theme.text; }
+            if App.game-r2 == 9 : NumField {
+                y: (parent.height - self.height) / 2;
+                width: 80px;
+                minimum: 0;
+                maximum: 9;
+                source: App.game-r2-start;
+                edited(v) => { App.set-game-custom(true, v, App.game-r2-force); }
+            }
+            if App.game-r2 == 9 : Label { text: "fuerza"; color: Theme.text; }
+            if App.game-r2 == 9 : NumField {
+                y: (parent.height - self.height) / 2;
+                width: 80px;
+                minimum: 1;
+                maximum: 8;
+                source: App.game-r2-force;
+                edited(v) => { App.set-game-custom(true, App.game-r2-start, v); }
+            }
+            Label { text: "Desde: 0 = apenas lo tocas, 9 = casi a fondo."; }
             Rectangle { horizontal-stretch: 1; }
         }
         HorizontalLayout {

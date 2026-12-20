@@ -1,12 +1,12 @@
 //! Evalua disparadores y ejecuta secuencias en hilos.
 
-use crate::feedback::{Feedback, FeedbackSettings, DEFAULT_LIGHT};
+use crate::feedback::{light_color, Feedback, FeedbackSettings, DEFAULT_LIGHT};
 use crate::hid::OutputState;
 use crate::keys::Key;
 use crate::output::{self, MouseButton};
 use crate::pad::{
-    AdaptiveTriggers, Button, Buttons, MotionGesture, PadState, TouchGesture, ACCEL_PER_G,
-    GYRO_PER_DPS, TOUCH_W,
+    AdaptiveTriggers, Button, Buttons, LightMode, MotionGesture, PadState, TouchGesture,
+    ACCEL_PER_G, GYRO_PER_DPS, TOUCH_W,
 };
 use crate::script::{
     cycle_options, Action, GameMode, GyroActivation, GyroMouse, OverlayConfig, ProfileTarget,
@@ -1184,6 +1184,7 @@ pub struct GameInfo {
     pub cfg: StickMouse,
     pub gyro: GyroMouse,
     pub light: Option<[u8; 3]>,
+    pub light_mode: LightMode,
     pub adaptive: AdaptiveTriggers,
 }
 
@@ -1363,15 +1364,15 @@ pub fn spawn(
 }
 
 /// Color de la barra: el del juego activo al frente, si no el de uno "siempre activo".
-fn game_light(games: &[GameInfo], enabled: bool, paused: bool, fg: &str) -> [u8; 3] {
+fn game_light(games: &[GameInfo], enabled: bool, paused: bool, fg: &str) -> ([u8; 3], LightMode) {
     let active = |g: &&GameInfo| game_is_active(g.game_mode, &g.game_exe, enabled, paused, fg);
     games
         .iter()
         .filter(active)
-        .filter(|g| g.light.is_some())
+        .filter(|g| g.light.is_some() || !g.light_mode.is_static())
         .max_by_key(|g| g.game_mode == GameMode::Foreground)
-        .and_then(|g| g.light)
-        .unwrap_or(DEFAULT_LIGHT)
+        .map(|g| (g.light.unwrap_or(DEFAULT_LIGHT), g.light_mode))
+        .unwrap_or((DEFAULT_LIGHT, LightMode::Static))
 }
 
 /// Cuanto dura la prueba de gatillos desde el editor.
@@ -1650,7 +1651,8 @@ fn engine_loop(
         }
 
         // Luz y vibracion del mando.
-        let base = game_light(&mice, enabled, paused, &fg);
+        let (color, mode) = game_light(&mice, enabled, paused, &fg);
+        let base = light_color(mode, color, now_ms, pad.battery, pad.l2, pad.r2);
         test_triggers = test_triggers.filter(|(_, until)| now_ms < *until);
         let adaptive = match test_triggers {
             Some((t, _)) => Some(t),
@@ -1797,6 +1799,7 @@ pub fn send_scripts(tx: &Sender<EngineMsg>, lib: &crate::script::Library) {
             cfg: g.config.stick_mouse,
             gyro: g.config.gyro_mouse,
             light: g.config.light,
+            light_mode: g.config.light_mode,
             adaptive: g.config.adaptive,
         })
         .collect();
@@ -2785,6 +2788,7 @@ mod tests {
             cfg: StickMouse::default(),
             gyro: GyroMouse::default(),
             light: None,
+            light_mode: LightMode::Static,
             adaptive: AdaptiveTriggers::default(),
         }];
         let mk = |p: Option<&str>| EngineScript {

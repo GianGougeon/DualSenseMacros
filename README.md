@@ -37,11 +37,11 @@ organizan por juego y se activan solos cuando ese juego está al frente.
 | :-: | --- | --- |
 | <img src="docs/icons/plug.svg" width="20" align="absmiddle"> | **USB y Bluetooth** | Lectura directa por HID, sin drivers extra. |
 | <img src="docs/icons/pointer.svg" width="20" align="absmiddle"> | **Dibujo clicable** | Elegís los botones en un dibujo del mando; lo que apretás en el real se ilumina en vivo. |
-| <img src="docs/icons/bulb.svg" width="20" align="absmiddle"> | **Luz y vibración** | La barra de luz toma el color del juego y destella al disparar; vibra al prender o apagar un bucle. |
+| <img src="docs/icons/bulb.svg" width="20" align="absmiddle"> | **Luz y vibración** | La barra de luz toma el color del juego (fija, respiración, arcoíris, según la batería o siguiendo los gatillos) y destella al disparar; vibra al prender o apagar un bucle. |
 | <img src="docs/icons/mic-off.svg" width="20" align="absmiddle"> | **LED de mute** | Se enciende con las macros en pausa. La barra parpadea en rojo con poca batería. |
 | <img src="docs/icons/mouse.svg" width="20" align="absmiddle"> | **Stick como ratón** | Por juego, con velocidad, zona muerta y curva. |
-| <img src="docs/icons/trigger.svg" width="20" align="absmiddle"> | **Gatillos adaptativos** | Resistencia en L2 y R2 por juego (suave, fuerte, arma, arco, vibración) y un golpe al disparar una macro. |
-| <img src="docs/icons/gyro.svg" width="20" align="absmiddle"> | **Giroscopio** | Inclinar el mando mueve el ratón (siempre, al mantener un botón o con un dedo en el touchpad), con corrección de deriva. |
+| <img src="docs/icons/trigger.svg" width="20" align="absmiddle"> | **Gatillos adaptativos** | Resistencia en L2 y R2 por juego (suave, fuerte, arma, arco, vibración, pendiente, galope, ametralladora o personalizada) y un golpe al disparar una macro. |
+| <img src="docs/icons/gyro.svg" width="20" align="absmiddle"> | **Giroscopio** | Inclinar el mando mueve el ratón (siempre, al mantener un botón o con un dedo en el touchpad), con la calibración de fábrica del mando y corrección de deriva. |
 | <img src="docs/icons/target.svg" width="20" align="absmiddle"> | **Zonas muertas** | Para sticks y gatillos gastados, con una pantalla que muestra el valor real y el corregido en vivo. |
 
 ### <img src="docs/icons/zap.svg" width="22" align="absmiddle"> Disparadores
@@ -232,7 +232,7 @@ licencia Royalty-free.
 
 El dibujo del mando usa contornos de [DSMaster](https://github.com/tassak-dozu/DSMaster) y
 [dualshock-tools](https://github.com/dualshock-tools/dualshock-tools.github.io), ambos MIT
-(ver [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
+(el aviso de sus licencias está al principio de [ui/controller.slint](ui/controller.slint)).
 
 <div align="center">
 

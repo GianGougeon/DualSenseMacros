@@ -220,16 +220,28 @@ pub enum TriggerPreset {
     Weapon,
     Bow,
     Vibration,
+    /// Resistencia que crece a medida que se aprieta.
+    Slope,
+    /// Golpeteo ritmico de dos tiempos, como un caballo al galope.
+    Galloping,
+    /// Vibracion entrecortada de arma automatica.
+    Machine,
+    /// Resistencia con posicion y fuerza elegidas por el usuario (`CustomTrigger`).
+    Custom,
 }
 
 impl TriggerPreset {
-    pub const ALL: [TriggerPreset; 6] = [
+    pub const ALL: [TriggerPreset; 10] = [
         TriggerPreset::Off,
         TriggerPreset::Soft,
         TriggerPreset::Hard,
         TriggerPreset::Weapon,
         TriggerPreset::Bow,
         TriggerPreset::Vibration,
+        TriggerPreset::Slope,
+        TriggerPreset::Galloping,
+        TriggerPreset::Machine,
+        TriggerPreset::Custom,
     ];
 
     pub fn label(self) -> &'static str {
@@ -240,11 +252,22 @@ impl TriggerPreset {
             TriggerPreset::Weapon => "Arma",
             TriggerPreset::Bow => "Arco",
             TriggerPreset::Vibration => "Vibracion",
+            TriggerPreset::Slope => "Pendiente",
+            TriggerPreset::Galloping => "Galope",
+            TriggerPreset::Machine => "Ametralladora",
+            TriggerPreset::Custom => "Personalizado",
         }
     }
 
     /// Bytes del efecto (formato de los modos oficiales del DualSense).
+    /// `Custom` usa los valores por defecto; con los del juego, ver `AdaptiveTriggers::effects`.
+    #[cfg(test)]
     pub fn effect(self) -> TriggerEffect {
+        self.effect_with(CustomTrigger::default())
+    }
+
+    /// Bytes del efecto, usando `custom` si el preajuste es `Custom`.
+    pub fn effect_with(self, custom: CustomTrigger) -> TriggerEffect {
         match self {
             TriggerPreset::Off => effect_off(),
             TriggerPreset::Soft => effect_feedback(3, 3),
@@ -252,7 +275,35 @@ impl TriggerPreset {
             TriggerPreset::Weapon => effect_weapon(4, 7, 8),
             TriggerPreset::Bow => effect_bow(1, 6, 6, 8),
             TriggerPreset::Vibration => effect_vibration(3, 8, 40),
+            TriggerPreset::Slope => effect_slope(0, 9, 1, 8),
+            TriggerPreset::Galloping => effect_galloping(0, 9, 4, 7, 3),
+            TriggerPreset::Machine => effect_machine(1, 9, 7, 3, 9, 1),
+            TriggerPreset::Custom => effect_feedback(custom.start, custom.strength),
         }
+    }
+}
+
+/// Gatillo personalizado: resistencia pareja desde `start` (0 suelto .. 9 a fondo)
+/// con fuerza `strength` (1..8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CustomTrigger {
+    pub start: u8,
+    pub strength: u8,
+}
+
+impl Default for CustomTrigger {
+    fn default() -> Self {
+        CustomTrigger {
+            start: 2,
+            strength: 5,
+        }
+    }
+}
+
+impl CustomTrigger {
+    pub fn is_default(&self) -> bool {
+        *self == CustomTrigger::default()
     }
 }
 
@@ -307,6 +358,79 @@ pub fn effect_bow(start: u8, end: u8, strength: u8, snap: u8) -> TriggerEffect {
     [0x22, z[0], z[1], pair[0], pair[1], 0, 0, 0, 0, 0, 0]
 }
 
+/// Bits de dos zonas (inicio y fin) en el orden que espera el mando.
+fn two_zones(start: u8, end: u8) -> [u8; 2] {
+    ((1u16 << start) | (1u16 << end)).to_le_bytes()
+}
+
+/// Resistencia que pasa de `from` a `to` (fuerzas 1..8) entre las zonas `start` y `end`.
+pub fn effect_slope(start: u8, end: u8, from: u8, to: u8) -> TriggerEffect {
+    let start = start.min(8);
+    let end = end.clamp(start + 1, 9);
+    let (a, b) = ((from.clamp(1, 8) - 1) as f32, (to.clamp(1, 8) - 1) as f32);
+    let mut zones: u16 = 0;
+    let mut forces: u32 = 0;
+    for i in start..=end {
+        let t = (i - start) as f32 / (end - start) as f32;
+        let f = (a + (b - a) * t).round() as u32;
+        zones |= 1 << i;
+        forces |= f << (3 * i as u32);
+    }
+    let f = forces.to_le_bytes();
+    let z = zones.to_le_bytes();
+    [0x21, z[0], z[1], f[0], f[1], f[2], f[3], 0, 0, 0, 0]
+}
+
+/// Galope: dos golpes por ciclo (`first` 0..6 y `second` first+1..7) a `frequency` Hz.
+pub fn effect_galloping(start: u8, end: u8, first: u8, second: u8, frequency: u8) -> TriggerEffect {
+    let start = start.min(8);
+    let end = end.clamp(start + 1, 9);
+    let first = first.min(6);
+    let second = second.clamp(first + 1, 7);
+    let z = two_zones(start, end);
+    [
+        0x23,
+        z[0],
+        z[1],
+        (second << 3) | first,
+        frequency.max(1),
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+    ]
+}
+
+/// Ametralladora: alterna fuerzas `a` y `b` (0..7) a `frequency` Hz, con pausas de
+/// `period` decimas de segundo.
+pub fn effect_machine(
+    start: u8,
+    end: u8,
+    a: u8,
+    b: u8,
+    frequency: u8,
+    period: u8,
+) -> TriggerEffect {
+    let start = start.clamp(1, 8);
+    let end = end.clamp(start + 1, 9);
+    let z = two_zones(start, end);
+    [
+        0x27,
+        z[0],
+        z[1],
+        a.min(7) | (b.min(7) << 3),
+        frequency.max(1),
+        period,
+        0,
+        0,
+        0,
+        0,
+        0,
+    ]
+}
+
 /// Vibracion del gatillo desde `position` (0..9), amplitud 1..8 y frecuencia en Hz.
 pub fn effect_vibration(position: u8, amplitude: u8, frequency: u8) -> TriggerEffect {
     let amp = (amplitude.clamp(1, 8) - 1) as u32;
@@ -339,11 +463,64 @@ pub fn effect_vibration(position: u8, amplitude: u8, frequency: u8) -> TriggerEf
 pub struct AdaptiveTriggers {
     pub l2: TriggerPreset,
     pub r2: TriggerPreset,
+    /// Valores de L2 y R2 cuando su preajuste es `Custom`.
+    #[serde(skip_serializing_if = "CustomTrigger::is_default")]
+    pub l2_custom: CustomTrigger,
+    #[serde(skip_serializing_if = "CustomTrigger::is_default")]
+    pub r2_custom: CustomTrigger,
 }
 
 impl AdaptiveTriggers {
     pub fn is_off(&self) -> bool {
         self.l2 == TriggerPreset::Off && self.r2 == TriggerPreset::Off
+    }
+
+    /// Bytes de L2 y R2 con los valores personalizados de este juego.
+    pub fn effects(&self) -> [TriggerEffect; 2] {
+        [
+            self.l2.effect_with(self.l2_custom),
+            self.r2.effect_with(self.r2_custom),
+        ]
+    }
+}
+
+/// Como se anima la barra de luz mientras el juego esta activo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+pub enum LightMode {
+    /// El color elegido, fijo.
+    #[default]
+    Static,
+    /// El color elegido sube y baja de brillo despacio.
+    Breathing,
+    /// Recorre todos los colores.
+    Rainbow,
+    /// De rojo (vacia) a verde (llena) segun la bateria.
+    Battery,
+    /// El brillo sigue cuanto se aprieta L2 o R2.
+    Trigger,
+}
+
+impl LightMode {
+    pub const ALL: [LightMode; 5] = [
+        LightMode::Static,
+        LightMode::Breathing,
+        LightMode::Rainbow,
+        LightMode::Battery,
+        LightMode::Trigger,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            LightMode::Static => "Fija",
+            LightMode::Breathing => "Respiracion",
+            LightMode::Rainbow => "Arcoiris",
+            LightMode::Battery => "Segun bateria",
+            LightMode::Trigger => "Sigue los gatillos",
+        }
+    }
+
+    pub fn is_static(&self) -> bool {
+        *self == LightMode::Static
     }
 }
 
@@ -523,6 +700,48 @@ impl PadState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn new_trigger_effects() {
+        // Pendiente de fuerza 1 a 8 en las 10 zonas: empieza en 0 y termina en 7.
+        let e = effect_slope(0, 9, 1, 8);
+        assert_eq!(e[0], 0x21);
+        assert_eq!(u16::from_le_bytes([e[1], e[2]]), 0x3FF);
+        let forces = u32::from_le_bytes([e[3], e[4], e[5], e[6]]);
+        assert_eq!(forces & 7, 0);
+        assert_eq!((forces >> 27) & 7, 7);
+        // Galope y ametralladora: zonas de inicio y fin, y sus parametros.
+        let g = effect_galloping(0, 9, 4, 7, 3);
+        assert_eq!(g[..5], [0x23, 0x01, 0x02, (7 << 3) | 4, 3]);
+        let m = effect_machine(1, 9, 7, 3, 9, 1);
+        assert_eq!(m[..6], [0x27, 0x02, 0x02, 7 | (3 << 3), 9, 1]);
+        // Fuera de rango se acomoda en vez de mandar bytes invalidos.
+        assert_eq!(
+            effect_galloping(0, 0, 9, 0, 0)[..5],
+            [0x23, 0x03, 0x00, (7 << 3) | 6, 1]
+        );
+    }
+
+    #[test]
+    fn custom_trigger_uses_game_values() {
+        let a = AdaptiveTriggers {
+            l2: TriggerPreset::Custom,
+            r2: TriggerPreset::Hard,
+            l2_custom: CustomTrigger {
+                start: 6,
+                strength: 2,
+            },
+            ..Default::default()
+        };
+        assert_eq!(a.effects(), [effect_feedback(6, 2), effect_feedback(1, 8)]);
+        // Un juego guardado antes de esto (sin los campos nuevos) sigue cargando.
+        let old: AdaptiveTriggers = serde_json::from_str(r#"{"l2":"Weapon","r2":"Off"}"#).unwrap();
+        assert_eq!(old.l2_custom, CustomTrigger::default());
+        assert_eq!(
+            serde_json::to_string(&old).unwrap(),
+            r#"{"l2":"Weapon","r2":"Off"}"#
+        );
+    }
 
     #[test]
     fn buttons_set_and_contains() {

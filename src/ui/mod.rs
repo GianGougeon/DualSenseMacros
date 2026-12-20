@@ -6,8 +6,8 @@ use crate::hid::Connection;
 use crate::keys::Key;
 use crate::output::MouseButton;
 use crate::pad::{
-    Button, Dir8, MotionGesture, PadState, Stick, TouchGesture, Trigger, TriggerPreset, TOUCH_H,
-    TOUCH_W,
+    Button, CustomTrigger, Dir8, LightMode, MotionGesture, PadState, Stick, TouchGesture, Trigger,
+    TriggerPreset, TOUCH_H, TOUCH_W,
 };
 use crate::recorder::{self, HookMode, PadEvent, PadInput, PadRecorder, Target};
 use crate::script::{
@@ -1142,8 +1142,19 @@ impl Ctl {
             let preset = |p: TriggerPreset| {
                 TriggerPreset::ALL.iter().position(|x| *x == p).unwrap_or(0) as i32
             };
-            g.set_game_l2(preset(gm.config.adaptive.l2));
-            g.set_game_r2(preset(gm.config.adaptive.r2));
+            let ad = gm.config.adaptive;
+            g.set_game_l2(preset(ad.l2));
+            g.set_game_r2(preset(ad.r2));
+            g.set_game_l2_start(ad.l2_custom.start as i32);
+            g.set_game_l2_force(ad.l2_custom.strength as i32);
+            g.set_game_r2_start(ad.r2_custom.start as i32);
+            g.set_game_r2_force(ad.r2_custom.strength as i32);
+            g.set_game_light_mode(
+                LightMode::ALL
+                    .iter()
+                    .position(|m| *m == gm.config.light_mode)
+                    .unwrap_or(0) as i32,
+            );
             let gy = gm.config.gyro_mouse;
             g.set_gy_on(gy.enabled);
             g.set_gy_speed(gy.speed.round() as i32);
@@ -2213,6 +2224,8 @@ pub fn run(
         g.set_layer_names(ModelRc::from(Rc::new(VecModel::from(layers))));
         let presets: Vec<SharedString> = TriggerPreset::ALL.iter().map(|p| ss(p.label())).collect();
         g.set_trigger_presets(ModelRc::from(Rc::new(VecModel::from(presets))));
+        let modes: Vec<SharedString> = LightMode::ALL.iter().map(|m| ss(m.label())).collect();
+        g.set_light_modes(ModelRc::from(Rc::new(VecModel::from(modes))));
     }
 
     // --- Barra superior ---
@@ -2574,6 +2587,26 @@ pub fn run(
                 g.adaptive.r2 = p;
             } else {
                 g.adaptive.l2 = p;
+            }
+        });
+    });
+    on!(ui, ctl, on_set_game_light_mode, |c, i| {
+        let m = usize::try_from(i)
+            .ok()
+            .and_then(|i| LightMode::ALL.get(i).copied())
+            .unwrap_or_default();
+        c.edit_game(|g| g.light_mode = m);
+    });
+    on!(ui, ctl, on_set_game_custom, |c, right, start, force| {
+        let t = CustomTrigger {
+            start: start.clamp(0, 9) as u8,
+            strength: force.clamp(1, 8) as u8,
+        };
+        c.edit_game(|g| {
+            if right {
+                g.adaptive.r2_custom = t;
+            } else {
+                g.adaptive.l2_custom = t;
             }
         });
     });

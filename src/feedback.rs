@@ -4,7 +4,7 @@
 //! y en cada vuelta pide el estado de salida que corresponde al momento actual.
 
 use crate::hid::OutputState;
-use crate::pad::{effect_off, effect_vibration, AdaptiveTriggers};
+use crate::pad::{effect_off, effect_vibration, AdaptiveTriggers, LightMode};
 
 /// Color de la barra cuando ningun juego activo tiene uno propio (el azul de la app).
 pub const DEFAULT_LIGHT: [u8; 3] = [0x3D, 0x7E, 0xFF];
@@ -115,7 +115,7 @@ impl Feedback {
             Some([v, v])
         } else if let Some(a) = adaptive.filter(|a| !a.is_off()) {
             self.triggers_on = true;
-            Some([a.l2.effect(), a.r2.effect()])
+            Some(a.effects())
         } else if self.triggers_on {
             // Se apaga una vez y despues se deja de mandar.
             self.triggers_on = false;
@@ -133,6 +133,61 @@ impl Feedback {
     }
 }
 
+/// Cada cuanto cambia un color animado (unas 30 veces por segundo), para no mandarle
+/// al mando un reporte en cada vuelta del motor.
+const ANIM_STEP_MS: u64 = 33;
+const BREATH_MS: u64 = 3000;
+const RAINBOW_MS: u64 = 6000;
+
+/// Color de la barra para el modo del juego. `l2`/`r2` son los gatillos (0..255).
+pub fn light_color(
+    mode: LightMode,
+    base: [u8; 3],
+    now_ms: u64,
+    battery: Option<u8>,
+    l2: u8,
+    r2: u8,
+) -> [u8; 3] {
+    let t = now_ms - now_ms % ANIM_STEP_MS;
+    match mode {
+        LightMode::Static => base,
+        LightMode::Breathing => {
+            let phase = (t % BREATH_MS) as f32 / BREATH_MS as f32;
+            let k = 0.12 + 0.88 * (0.5 - 0.5 * (phase * std::f32::consts::TAU).cos());
+            scale(base, k)
+        }
+        LightMode::Rainbow => hue((t % RAINBOW_MS) as f32 / RAINBOW_MS as f32 * 360.0),
+        // Sin dato de bateria (mando por Bluetooth basico) queda el color del juego.
+        LightMode::Battery => battery.map_or(base, |b| hue(b.min(100) as f32 * 1.2)),
+        LightMode::Trigger => {
+            // De a 8 pasos de gatillo, por el mismo motivo que ANIM_STEP_MS.
+            let pull = (l2.max(r2) / 8 * 8) as f32 / 255.0;
+            scale(base, 0.08 + 0.92 * pull)
+        }
+    }
+}
+
+fn scale([r, g, b]: [u8; 3], k: f32) -> [u8; 3] {
+    let f = |c: u8| (c as f32 * k).round().clamp(0.0, 255.0) as u8;
+    [f(r), f(g), f(b)]
+}
+
+/// Color puro (saturacion y brillo al maximo) para un tono de 0 a 360 grados.
+fn hue(h: f32) -> [u8; 3] {
+    let h = h.rem_euclid(360.0) / 60.0;
+    let x = 1.0 - (h % 2.0 - 1.0).abs();
+    let (r, g, b) = match h as u32 {
+        0 => (1.0, x, 0.0),
+        1 => (x, 1.0, 0.0),
+        2 => (0.0, 1.0, x),
+        3 => (0.0, x, 1.0),
+        4 => (x, 0.0, 1.0),
+        _ => (1.0, 0.0, x),
+    };
+    let c = |v: f32| (v * 255.0).round() as u8;
+    [c(r), c(g), c(b)]
+}
+
 /// Mezcla el color con blanco para el destello.
 fn brighten([r, g, b]: [u8; 3]) -> [u8; 3] {
     let mix = |c: u8| ((c as u16 + 255 * 2) / 3) as u8;
@@ -142,6 +197,55 @@ fn brighten([r, g, b]: [u8; 3]) -> [u8; 3] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn light_modes() {
+        let blue = [0, 0, 200];
+        assert_eq!(light_color(LightMode::Static, blue, 1234, None, 0, 0), blue);
+        // Respiracion: casi apagada al empezar el ciclo y a pleno en la mitad.
+        assert_eq!(
+            light_color(LightMode::Breathing, blue, 0, None, 0, 0),
+            [0, 0, 24]
+        );
+        assert_eq!(
+            light_color(LightMode::Breathing, blue, 1500, None, 0, 0),
+            [0, 0, 200]
+        );
+        // Arcoiris: rojo, verde y azul a un tercio de vuelta cada uno.
+        assert_eq!(
+            light_color(LightMode::Rainbow, blue, 0, None, 0, 0),
+            [255, 0, 0]
+        );
+        // (el tiempo avanza de a 33 ms, asi que a los 2 y 4 s queda casi puro)
+        let [r, g, b] = light_color(LightMode::Rainbow, blue, 2000, None, 0, 0);
+        assert!(g == 255 && r < 10 && b == 0, "{r} {g} {b}");
+        let [r, g, b] = light_color(LightMode::Rainbow, blue, 4000, None, 0, 0);
+        assert!(b == 255 && g < 10 && r == 0, "{r} {g} {b}");
+        // Bateria: rojo vacia, verde llena, y el color del juego si no hay dato.
+        assert_eq!(
+            light_color(LightMode::Battery, blue, 0, Some(0), 0, 0),
+            [255, 0, 0]
+        );
+        assert_eq!(
+            light_color(LightMode::Battery, blue, 0, Some(100), 0, 0),
+            [0, 255, 0]
+        );
+        assert_eq!(light_color(LightMode::Battery, blue, 0, None, 0, 0), blue);
+        // Gatillo: tenue suelto, a pleno apretado (gana el mas apretado).
+        assert_eq!(
+            light_color(LightMode::Trigger, blue, 0, None, 0, 0),
+            [0, 0, 16]
+        );
+        assert_eq!(
+            light_color(LightMode::Trigger, blue, 0, None, 10, 255),
+            [0, 0, 195]
+        );
+        // Dentro del mismo paso de animacion el color no cambia.
+        assert_eq!(
+            light_color(LightMode::Breathing, blue, 693, None, 0, 0),
+            light_color(LightMode::Breathing, blue, 725, None, 0, 0)
+        );
+    }
 
     #[test]
     fn flash_then_base_color() {
@@ -178,6 +282,7 @@ mod tests {
         let a = AdaptiveTriggers {
             l2: TriggerPreset::Off,
             r2: TriggerPreset::Weapon,
+            ..Default::default()
         };
         let o = f.output(0, DEFAULT_LIGHT, false, None, Some(a), &s);
         assert_eq!(

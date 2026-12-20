@@ -202,6 +202,77 @@ fn read_i16x3(buf: &[u8], p: usize) -> [i16; 3] {
     [at(0), at(1), at(2)]
 }
 
+/// Calibracion de fabrica del giroscopio y el acelerometro (reporte de caracteristica 0x05).
+/// Por eje guarda (centro, escala); sin calibracion deja los valores como vienen.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ImuCalib {
+    pub gyro: [(f32, f32); 3],
+    pub accel: [(f32, f32); 3],
+}
+
+impl Default for ImuCalib {
+    fn default() -> Self {
+        Self {
+            gyro: [(0.0, 1.0); 3],
+            accel: [(0.0, 1.0); 3],
+        }
+    }
+}
+
+impl ImuCalib {
+    /// Lee el reporte 0x05 (41 bytes, con el ID). Los ejes con datos raros quedan sin corregir.
+    /// El resultado queda en las mismas unidades que el resto de la app
+    /// (`GYRO_PER_DPS` por grado/s y `ACCEL_PER_G` por g).
+    pub fn parse(buf: &[u8]) -> Option<Self> {
+        if buf.len() < 35 || buf[0] != 0x05 {
+            return None;
+        }
+        let v = |o: usize| i16::from_le_bytes([buf[o], buf[o + 1]]) as f32;
+        // Escalas fuera de este rango son datos rotos: mejor no tocar ese eje.
+        let sane = |s: f32| (0.5..=2.0).contains(&s);
+        let speed_2x = v(19) + v(21);
+        let mut c = Self::default();
+        // Cabeceo, guinada y giro: centro, giro positivo y giro negativo de referencia.
+        for (i, (bias, plus, minus)) in [(1, 7, 9), (3, 11, 13), (5, 15, 17)]
+            .into_iter()
+            .enumerate()
+        {
+            let span = (v(plus) - v(bias)).abs() + (v(minus) - v(bias)).abs();
+            if span > 0.0 {
+                // Como el driver de Linux: sin restar el centro de fabrica (lo corrige el motor
+                // cuando el mando esta quieto), solo se ajusta la sensibilidad.
+                let scale = speed_2x * crate::pad::GYRO_PER_DPS / span;
+                if sane(scale) {
+                    c.gyro[i] = (0.0, scale);
+                }
+            }
+        }
+        for (i, (plus, minus)) in [(23, 25), (27, 29), (31, 33)].into_iter().enumerate() {
+            let range_2g = v(plus) - v(minus);
+            if range_2g > 0.0 {
+                let scale = 2.0 * crate::pad::ACCEL_PER_G / range_2g;
+                if sane(scale) {
+                    c.accel[i] = (v(plus) - range_2g / 2.0, scale);
+                }
+            }
+        }
+        Some(c)
+    }
+
+    /// Corrige el giroscopio y el acelerometro del estado.
+    pub fn apply(&self, s: &mut PadState) {
+        let fix = |raw: i16, (bias, scale): (f32, f32)| {
+            ((raw as f32 - bias) * scale)
+                .round()
+                .clamp(i16::MIN as f32, i16::MAX as f32) as i16
+        };
+        for i in 0..3 {
+            s.gyro[i] = fix(s.gyro[i], self.gyro[i]);
+            s.accel[i] = fix(s.accel[i], self.accel[i]);
+        }
+    }
+}
+
 /// Interpreta un reporte de entrada crudo (incluye el byte de ID).
 pub fn parse_report(buf: &[u8], conn: Connection) -> Option<PadState> {
     match (buf.first()?, conn) {
@@ -231,7 +302,8 @@ where
                         let mut written: Option<OutputState> = None;
                         let mut seq = 0u8;
                         while let Some(n) = dev.read(&mut buf) {
-                            if let Some(state) = parse_report(&buf[..n], conn) {
+                            if let Some(mut state) = parse_report(&buf[..n], conn) {
+                                dev.calib.apply(&mut state);
                                 on_update(conn, Some(state));
                             }
                             while let Ok(o) = output.try_recv() {
@@ -274,6 +346,8 @@ mod win {
         pub conn: Connection,
         pub input_len: usize,
         pub output_len: usize,
+        /// Calibracion de fabrica del giroscopio (la de identidad si no se pudo leer).
+        pub calib: ImuCalib,
     }
 
     impl Device {
@@ -449,17 +523,18 @@ mod win {
                 } else {
                     Connection::Usb
                 };
-                if conn == Connection::Bluetooth {
-                    // Leer la calibracion (feature 0x05) pasa el mando al reporte completo 0x31.
-                    let mut feat = [0u8; 41];
-                    feat[0] = 0x05;
-                    HidD_GetFeature(h, feat.as_mut_ptr() as *mut _, feat.len() as u32);
-                }
+                // Calibracion de fabrica (feature 0x05). Por Bluetooth, leerla ademas pasa el
+                // mando al reporte completo 0x31.
+                let mut feat = [0u8; 41];
+                feat[0] = 0x05;
+                let got = HidD_GetFeature(h, feat.as_mut_ptr() as *mut _, feat.len() as u32);
+                let calib = if got { ImuCalib::parse(&feat) } else { None };
                 return Some(Device {
                     handle: h,
                     conn,
                     input_len,
                     output_len,
+                    calib: calib.unwrap_or_default(),
                 });
             }
         }
@@ -470,6 +545,60 @@ mod win {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn calib_report() -> [u8; 41] {
+        let mut r = [0u8; 41];
+        r[0] = 0x05;
+        let mut put = |o: usize, v: i16| r[o..o + 2].copy_from_slice(&v.to_le_bytes());
+        // Los tres ejes del giroscopio: +-8192 de referencia a 540 grados/s.
+        for (bias, plus, minus) in [(1, 7, 9), (3, 11, 13), (5, 15, 17)] {
+            put(bias, 0);
+            put(plus, 8192);
+            put(minus, -8192);
+        }
+        put(19, 540);
+        put(21, 540);
+        // Acelerometro X corrido 100 unidades; Y y Z sin datos.
+        put(23, 8292);
+        put(25, -8092);
+        r
+    }
+
+    #[test]
+    fn factory_calibration_scales_gyro_and_centers_accel() {
+        let c = ImuCalib::parse(&calib_report()).unwrap();
+        let mut s = PadState {
+            gyro: [1000, -1000, 0],
+            accel: [100, 50, -8192],
+            ..Default::default()
+        };
+        c.apply(&mut s);
+        // 1080 grados/s de recorrido sobre 16384 unidades: escala 1,08.
+        assert_eq!(s.gyro, [1080, -1080, 0]);
+        // X se centra; Y y Z (sin datos) quedan igual.
+        assert_eq!(s.accel, [0, 50, -8192]);
+    }
+
+    #[test]
+    fn bad_calibration_leaves_values_alone() {
+        assert_eq!(ImuCalib::parse(&[0x01; 41]), None);
+        assert_eq!(ImuCalib::parse(&[0x05; 10]), None);
+        // Todo en cero: ningun eje tiene datos utiles.
+        let mut zeros = [0u8; 41];
+        zeros[0] = 0x05;
+        assert_eq!(ImuCalib::parse(&zeros), Some(ImuCalib::default()));
+        // Escala absurda (x10): se descarta ese eje.
+        let mut r = calib_report();
+        r[19..21].copy_from_slice(&5400i16.to_le_bytes());
+        r[21..23].copy_from_slice(&5400i16.to_le_bytes());
+        assert_eq!(ImuCalib::parse(&r).unwrap().gyro, [(0.0, 1.0); 3]);
+        let mut s = PadState {
+            gyro: [123, -45, 6],
+            ..Default::default()
+        };
+        ImuCalib::default().apply(&mut s);
+        assert_eq!(s.gyro, [123, -45, 6]);
+    }
 
     fn usb_report() -> Vec<u8> {
         let mut r = vec![0u8; 64];

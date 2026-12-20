@@ -2,7 +2,9 @@
 
 use crate::keys::Key;
 use crate::output::MouseButton;
-use crate::pad::{AdaptiveTriggers, Button, Dir8, MotionGesture, Stick, TouchGesture, Trigger};
+use crate::pad::{
+    AdaptiveTriggers, Button, Dir8, LightMode, MotionGesture, Stick, TouchGesture, Trigger,
+};
 use serde::{Deserialize, Serialize};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -162,6 +164,9 @@ pub struct GameConfig {
     /// Color de la barra de luz mientras el juego esta activo.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub light: Option<[u8; 3]>,
+    /// Animacion de la barra de luz mientras el juego esta activo.
+    #[serde(skip_serializing_if = "LightMode::is_static")]
+    pub light_mode: LightMode,
     /// Resistencia de L2 y R2 mientras el juego esta activo.
     #[serde(skip_serializing_if = "AdaptiveTriggers::is_off")]
     pub adaptive: AdaptiveTriggers,
