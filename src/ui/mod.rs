@@ -6,10 +6,13 @@ use crate::hid::Connection;
 use crate::keys::Key;
 use crate::output::MouseButton;
 use crate::pad::{
-    Button, Dir8, PadState, Stick, TouchGesture, Trigger, TriggerPreset, TOUCH_H, TOUCH_W,
+    Button, Dir8, MotionGesture, PadState, Stick, TouchGesture, Trigger, TriggerPreset, TOUCH_H,
+    TOUCH_W,
 };
 use crate::recorder::{self, HookMode, PadEvent, PadInput, PadRecorder, Target};
-use crate::script::{Action, GameMode, Library, RunMode, Script, Step, Trashed, TriggerKind};
+use crate::script::{
+    Action, GameMode, GyroActivation, Library, RunMode, Script, Step, Trashed, TriggerKind,
+};
 use crate::tray::{self, TrayEvent};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use std::cell::RefCell;
@@ -310,6 +313,16 @@ fn sync_vec<T: Clone + PartialEq + 'static>(model: &VecModel<T>, items: Vec<T>) 
     }
 }
 
+/// Opciones de "Giroscopio como raton", en el orden del selector.
+const GYRO_ACTIVATIONS: [GyroActivation; 6] = [
+    GyroActivation::Always,
+    GyroActivation::Touching,
+    GyroActivation::Hold(Button::L1),
+    GyroActivation::Hold(Button::R1),
+    GyroActivation::Hold(Button::L2),
+    GyroActivation::Hold(Button::R2),
+];
+
 fn trig_index(t: &TriggerKind) -> i32 {
     match t {
         TriggerKind::Combo { .. } => 0,
@@ -320,6 +333,7 @@ fn trig_index(t: &TriggerKind) -> i32 {
         TriggerKind::Trigger { .. } => 5,
         TriggerKind::Tap { .. } => 6,
         TriggerKind::Touch { .. } => 7,
+        TriggerKind::Motion { .. } => 8,
     }
 }
 
@@ -355,6 +369,9 @@ fn make_trigger(kind: i32, b: Button) -> TriggerKind {
         7 => TriggerKind::Touch {
             gesture: TouchGesture::SwipeUp,
         },
+        8 => TriggerKind::Motion {
+            gesture: MotionGesture::Shake,
+        },
         _ => TriggerKind::Trigger {
             trigger: Trigger::R2,
             threshold: 200,
@@ -370,6 +387,7 @@ fn selected_buttons(t: &TriggerKind) -> Vec<Button> {
         | TriggerKind::Release { button }
         | TriggerKind::Tap { button, .. } => vec![*button],
         TriggerKind::Touch { .. } => vec![Button::Touchpad],
+        TriggerKind::Motion { .. } => vec![],
         TriggerKind::Stick {
             stick: Stick::Left, ..
         } => vec![Button::L3],
@@ -892,6 +910,16 @@ impl Ctl {
             };
             g.set_game_l2(preset(gm.config.adaptive.l2));
             g.set_game_r2(preset(gm.config.adaptive.r2));
+            let gy = gm.config.gyro_mouse;
+            g.set_gy_on(gy.enabled);
+            g.set_gy_speed(gy.speed.round() as i32);
+            g.set_gy_invert(gy.invert_y);
+            g.set_gy_act(
+                GYRO_ACTIVATIONS
+                    .iter()
+                    .position(|a| *a == gy.activation)
+                    .unwrap_or(0) as i32,
+            );
             g.set_sm_right(sm.stick == Stick::Right);
             g.set_sm_speed(sm.speed.round() as i32);
             g.set_sm_dead((sm.deadzone * 100.0).round() as i32);
@@ -940,6 +968,12 @@ impl Ctl {
                 TriggerKind::Tap { max_ms, .. } => g.set_tap_ms(*max_ms as i32),
                 TriggerKind::Touch { gesture } => g.set_gesture(
                     TouchGesture::ALL
+                        .iter()
+                        .position(|x| x == gesture)
+                        .unwrap_or(0) as i32,
+                ),
+                TriggerKind::Motion { gesture } => g.set_gesture(
+                    MotionGesture::ALL
                         .iter()
                         .position(|x| x == gesture)
                         .unwrap_or(0) as i32,
@@ -1617,6 +1651,20 @@ pub fn run(
             );
         }
     });
+    on!(ui, ctl, on_set_gy_on, |c, on| {
+        c.edit_game(|g| g.gyro_mouse.enabled = on);
+    });
+    on!(ui, ctl, on_set_gy_speed, |c, v| {
+        c.edit_game(|g| g.gyro_mouse.speed = v.clamp(1, 60) as f32);
+    });
+    on!(ui, ctl, on_set_gy_invert, |c, on| {
+        c.edit_game(|g| g.gyro_mouse.invert_y = on);
+    });
+    on!(ui, ctl, on_set_gy_act, |c, i| {
+        if let Some(a) = GYRO_ACTIVATIONS.get(i as usize).copied() {
+            c.edit_game(|g| g.gyro_mouse.activation = a);
+        }
+    });
     on!(ui, ctl, on_set_sm_on, |c, on| {
         c.edit_game(|g| g.stick_mouse.enabled = on);
     });
@@ -1669,7 +1717,7 @@ pub fn run(
             | TriggerKind::DoubleTap { button, .. }
             | TriggerKind::Release { button }
             | TriggerKind::Tap { button, .. } => *button = b,
-            TriggerKind::Touch { .. } => {}
+            TriggerKind::Touch { .. } | TriggerKind::Motion { .. } => {}
             TriggerKind::Stick { stick, .. } => match b {
                 Button::L3 => *stick = Stick::Left,
                 Button::R3 => *stick = Stick::Right,
@@ -1712,13 +1760,19 @@ pub fn run(
         });
     });
     on!(ui, ctl, on_set_gesture, |c, v| {
-        let Some(&gst) = TouchGesture::ALL.get(v as usize) else {
-            return;
-        };
-        c.edit(|s| {
-            if let TriggerKind::Touch { gesture } = &mut s.trigger {
-                *gesture = gst;
+        let v = v as usize;
+        c.edit(|s| match &mut s.trigger {
+            TriggerKind::Touch { gesture } => {
+                if let Some(&gst) = TouchGesture::ALL.get(v) {
+                    *gesture = gst;
+                }
             }
+            TriggerKind::Motion { gesture } => {
+                if let Some(&gst) = MotionGesture::ALL.get(v) {
+                    *gesture = gst;
+                }
+            }
+            _ => {}
         });
     });
     on!(ui, ctl, on_set_gap, |c, v| {

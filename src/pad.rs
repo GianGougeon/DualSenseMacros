@@ -172,6 +172,41 @@ impl TouchGesture {
     }
 }
 
+/// Gesto de movimiento del mando (acelerometro).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum MotionGesture {
+    Shake,
+    TiltLeft,
+    TiltRight,
+    TiltForward,
+    TiltBack,
+}
+
+impl MotionGesture {
+    pub const ALL: [MotionGesture; 5] = [
+        MotionGesture::Shake,
+        MotionGesture::TiltLeft,
+        MotionGesture::TiltRight,
+        MotionGesture::TiltForward,
+        MotionGesture::TiltBack,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            MotionGesture::Shake => "Sacudir",
+            MotionGesture::TiltLeft => "Inclinar a la izquierda",
+            MotionGesture::TiltRight => "Inclinar a la derecha",
+            MotionGesture::TiltForward => "Inclinar hacia adelante",
+            MotionGesture::TiltBack => "Inclinar hacia atras",
+        }
+    }
+}
+
+/// Unidades crudas del giroscopio por grado/segundo (rango de +-2000 grados/s).
+pub const GYRO_PER_DPS: f32 = 16.384;
+/// Unidades crudas del acelerometro por g.
+pub const ACCEL_PER_G: f32 = 8192.0;
+
 /// Efecto de gatillo adaptativo ya armado: los 11 bytes que espera el mando.
 pub type TriggerEffect = [u8; 11];
 

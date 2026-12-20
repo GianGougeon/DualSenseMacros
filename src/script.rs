@@ -2,7 +2,7 @@
 
 use crate::keys::Key;
 use crate::output::MouseButton;
-use crate::pad::{AdaptiveTriggers, Button, Dir8, Stick, TouchGesture, Trigger};
+use crate::pad::{AdaptiveTriggers, Button, Dir8, MotionGesture, Stick, TouchGesture, Trigger};
 use serde::{Deserialize, Serialize};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -105,6 +105,39 @@ impl Default for StickMouse {
     }
 }
 
+/// Cuando mueve el raton el giroscopio.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum GyroActivation {
+    #[default]
+    Always,
+    /// Con un dedo sobre el touchpad.
+    Touching,
+    /// Mientras se mantiene un boton.
+    Hold(Button),
+}
+
+/// Mover el raton girando el mando.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GyroMouse {
+    pub enabled: bool,
+    /// Pixeles por grado girado.
+    pub speed: f32,
+    pub activation: GyroActivation,
+    pub invert_y: bool,
+}
+
+impl Default for GyroMouse {
+    fn default() -> Self {
+        GyroMouse {
+            enabled: false,
+            speed: 8.0,
+            activation: GyroActivation::Touching,
+            invert_y: false,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct GameConfig {
@@ -112,6 +145,7 @@ pub struct GameConfig {
     pub exe: String,
     pub mode: GameMode,
     pub stick_mouse: StickMouse,
+    pub gyro_mouse: GyroMouse,
     /// Color de la barra de luz mientras el juego esta activo.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub light: Option<[u8; 3]>,
@@ -144,6 +178,8 @@ pub enum TriggerKind {
     Tap { button: Button, max_ms: u32 },
     /// Gesto en el touchpad.
     Touch { gesture: TouchGesture },
+    /// Sacudir o inclinar el mando.
+    Motion { gesture: MotionGesture },
 }
 
 impl Default for TriggerKind {
@@ -182,6 +218,7 @@ impl TriggerKind {
             TriggerKind::Touch { gesture } => {
                 format!("Touchpad: {}", gesture.label().to_lowercase())
             }
+            TriggerKind::Motion { gesture } => format!("Mando: {}", gesture.label().to_lowercase()),
         }
     }
 }
@@ -342,6 +379,10 @@ impl Default for AppConfig {
 
 /// Carpeta raiz por defecto: `Documentos\DualSense Macros`.
 pub fn default_root() -> PathBuf {
+    // Permite usar otra carpeta (para pruebas o una copia portable).
+    if let Some(dir) = std::env::var_os("DUALSENSE_MACROS_DIR").filter(|d| !d.is_empty()) {
+        return PathBuf::from(dir);
+    }
     dirs::document_dir()
         .unwrap_or_else(|| PathBuf::from("."))
         .join("DualSense Macros")

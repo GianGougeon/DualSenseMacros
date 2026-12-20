@@ -129,6 +129,15 @@ export global App {
     callback set-sm-speed(int);
     callback set-sm-dead(int);
     callback set-sm-curve(int);
+    // Giroscopio como raton del juego
+    in property <bool> gy-on;
+    in property <int> gy-speed;
+    in property <int> gy-act;
+    in property <bool> gy-invert;
+    callback set-gy-on(bool);
+    callback set-gy-speed(int);
+    callback set-gy-act(int);
+    callback set-gy-invert(bool);
     // Color de la barra de luz del juego: -1 sin color propio, si no indice de light-colors.
     in property <int> game-light: -1;
     out property <[color]> light-colors: [#3d7eff, #00c2ff, #00d68f, #a3e635, #ffc83d, #ff7a1a, #ff3b5c, #c77dff];

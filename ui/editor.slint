@@ -177,14 +177,14 @@ component GameCard inherits Card {
             Label { text: "Gatillos:"; }
             Label { text: "L2"; color: Theme.text; }
             IndexCombo {
-                width: 130px;
+                width: 170px;
                 model: App.trigger-presets;
                 source: App.game-l2;
                 picked(i) => { App.set-game-trigger(false, i); }
             }
             Label { text: "R2"; color: Theme.text; }
             IndexCombo {
-                width: 130px;
+                width: 170px;
                 model: App.trigger-presets;
                 source: App.game-r2;
                 picked(i) => { App.set-game-trigger(true, i); }
@@ -234,6 +234,35 @@ component GameCard inherits Card {
                 options: ["Lineal", "Suave", "Muy suave"];
                 current: App.sm-curve;
                 picked(i) => { App.set-sm-curve(i); }
+            }
+            Rectangle { horizontal-stretch: 1; }
+        }
+        HorizontalLayout {
+            spacing: 12px;
+            Switch {
+                text: "Giroscopio como raton";
+                checked: App.gy-on;
+                toggled => { App.set-gy-on(self.checked); }
+            }
+            if App.gy-on : IndexCombo {
+                width: 210px;
+                model: ["Siempre", "Con un dedo en el touchpad", "Manteniendo L1", "Manteniendo R1", "Manteniendo L2", "Manteniendo R2"];
+                source: App.gy-act;
+                picked(i) => { App.set-gy-act(i); }
+            }
+            if App.gy-on : NumField {
+                y: (parent.height - self.height) / 2;
+                width: 118px;
+                minimum: 1;
+                maximum: 60;
+                unit: "px/grado";
+                source: App.gy-speed;
+                edited(v) => { App.set-gy-speed(v); }
+            }
+            if App.gy-on : CheckBox {
+                text: "Invertir Y";
+                checked: App.gy-invert;
+                toggled => { App.set-gy-invert(self.checked); }
             }
             Rectangle { horizontal-stretch: 1; }
         }
@@ -412,6 +441,21 @@ component TriggerParams inherits VerticalLayout {
         }
         Hint { text: "Combinalo con otro script en \"Mantener\" sobre el mismo boton (con mas tiempo) y el boton hace dos cosas: tocar y mantener."; }
     }
+    if App.trig-kind == 8 : VerticalLayout {
+        spacing: 10px;
+        Text { text: "Movimiento del mando"; font-size: 14px; font-weight: 600; color: Theme.text; }
+        Hint { text: "Usa el acelerometro. Inclinar cuenta despues de 35 grados sostenidos un instante; vale con 'Repetir al mantener'."; }
+        HorizontalLayout {
+            spacing: 10px;
+            alignment: start;
+            Segmented {
+                segment-width: 84px;
+                options: ["Sacudir", "Izquierda", "Derecha", "Adelante", "Atras"];
+                current: App.gesture;
+                picked(i) => { App.set-gesture(i); }
+            }
+        }
+    }
     if App.trig-kind == 7 : VerticalLayout {
         spacing: 10px;
         Text { text: "Gesto en el touchpad"; font-size: 14px; font-weight: 600; color: Theme.text; }
@@ -523,9 +567,10 @@ component TriggerCard inherits Card {
             subtitle: App.trig-desc;
         }
         Segmented {
-            options: ["Combinacion", "Mantener", "Doble toque", "Al soltar", "Toque corto", "Stick", "Gatillo", "Touchpad"];
+            segment-width: 88px;
+            options: ["Combinacion", "Mantener", "Doble toque", "Al soltar", "Toque corto", "Stick", "Gatillo", "Touchpad", "Movimiento"];
             // El orden visual no coincide con el indice interno (Toque corto = 6, Touchpad = 7).
-            property <[int]> order: [0, 1, 2, 3, 6, 4, 5, 7];
+            property <[int]> order: [0, 1, 2, 3, 6, 4, 5, 7, 8];
             current: App.trig-kind == 6 ? 4 : App.trig-kind == 4 ? 5 : App.trig-kind == 5 ? 6 : App.trig-kind;
             picked(i) => { App.set-trig-kind(self.order[i]); }
         }

@@ -4,8 +4,13 @@ use crate::feedback::{Feedback, FeedbackSettings, DEFAULT_LIGHT};
 use crate::hid::OutputState;
 use crate::keys::Key;
 use crate::output::{self, MouseButton};
-use crate::pad::{AdaptiveTriggers, Button, Buttons, PadState, TouchGesture, TOUCH_W};
-use crate::script::{Action, GameMode, RunMode, Script, Step, StickMouse, TriggerKind};
+use crate::pad::{
+    AdaptiveTriggers, Button, Buttons, MotionGesture, PadState, TouchGesture, ACCEL_PER_G,
+    GYRO_PER_DPS, TOUCH_W,
+};
+use crate::script::{
+    Action, GameMode, GyroActivation, GyroMouse, RunMode, Script, Step, StickMouse, TriggerKind,
+};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
@@ -104,11 +109,77 @@ impl TouchTracker {
     }
 }
 
+/// Inclinacion que dispara (grados) y por debajo de la cual se suelta.
+const TILT_ON_DEG: f32 = 35.0;
+const TILT_OFF_DEG: f32 = 25.0;
+/// Hay que sostener la inclinacion este tiempo para que cuente.
+const TILT_HOLD_MS: u64 = 200;
+/// Aceleracion (en g) que cuenta como sacudida, y espera entre sacudidas.
+const SHAKE_G: f32 = 2.2;
+const SHAKE_COOLDOWN_MS: u64 = 700;
+
+/// Detecta sacudidas e inclinaciones con el acelerometro.
+#[derive(Debug, Default, Clone)]
+struct MotionTracker {
+    /// Desde cuando se pasa el umbral (izquierda, derecha, adelante, atras).
+    since: [Option<u64>; 4],
+    on: [bool; 4],
+    last_shake: Option<u64>,
+    shake_now: bool,
+}
+
+impl MotionTracker {
+    fn update(&mut self, pad: &PadState, now_ms: u64) {
+        let [ax, ay, az] = pad.accel.map(|v| v as f32 / ACCEL_PER_G);
+        let mag = (ax * ax + ay * ay + az * az).sqrt();
+        self.shake_now = false;
+        if mag >= SHAKE_G
+            && self
+                .last_shake
+                .is_none_or(|t| now_ms.saturating_sub(t) >= SHAKE_COOLDOWN_MS)
+        {
+            self.shake_now = true;
+            self.last_shake = Some(now_ms);
+        }
+        // La inclinacion solo se mide con el mando mas o menos quieto (cerca de 1 g).
+        let steady = (0.6..1.4).contains(&mag);
+        let roll = (-ax).atan2(ay.abs()).to_degrees(); // positivo: hacia la derecha
+        let pitch = az.atan2(ay.abs()).to_degrees(); // positivo: hacia adelante
+        let angles = [-roll, roll, pitch, -pitch];
+        for (i, a) in angles.into_iter().enumerate() {
+            if self.on[i] {
+                if steady && a < TILT_OFF_DEG {
+                    self.on[i] = false;
+                    self.since[i] = None;
+                }
+            } else if steady && a >= TILT_ON_DEG {
+                let t0 = *self.since[i].get_or_insert(now_ms);
+                if now_ms.saturating_sub(t0) >= TILT_HOLD_MS {
+                    self.on[i] = true;
+                }
+            } else {
+                self.since[i] = None;
+            }
+        }
+    }
+
+    fn active(&self, g: MotionGesture) -> bool {
+        match g {
+            MotionGesture::Shake => self.shake_now,
+            MotionGesture::TiltLeft => self.on[0],
+            MotionGesture::TiltRight => self.on[1],
+            MotionGesture::TiltForward => self.on[2],
+            MotionGesture::TiltBack => self.on[3],
+        }
+    }
+}
+
 /// Lleva el estado de cada disparador entre reportes del mando.
 #[derive(Default)]
 pub struct Evaluator {
     states: Vec<TrigState>,
     touch: TouchTracker,
+    motion: MotionTracker,
 }
 
 fn combo_set(t: &TriggerKind) -> Option<Buttons> {
@@ -128,6 +199,8 @@ fn condition(t: &TriggerKind, pad: &PadState, was_held: bool) -> bool {
         | TriggerKind::Tap { button, .. } => pad.buttons.has(*button),
         // Los gestos son eventos, no algo que se mantiene.
         TriggerKind::Touch { .. } => false,
+        // El movimiento lo sigue el evaluador (necesita historia).
+        TriggerKind::Motion { .. } => false,
         TriggerKind::Stick {
             stick,
             dir,
@@ -202,10 +275,14 @@ impl Evaluator {
             .collect();
 
         let gestures = self.touch.update(pad, now_ms);
+        self.motion.update(pad, now_ms);
         let mut out = Vec::new();
         for (i, t) in triggers.iter().enumerate() {
             let st = &mut self.states[i];
-            let cond = condition(t, &pads[i], st.held);
+            let cond = match t {
+                TriggerKind::Motion { gesture } => self.motion.active(*gesture),
+                _ => condition(t, &pads[i], st.held),
+            };
             let rising = cond && !st.held;
             let falling = !cond && st.held;
             st.held = cond;
@@ -286,7 +363,9 @@ impl Evaluator {
                     }
                     continue;
                 }
-                TriggerKind::Stick { .. } | TriggerKind::Trigger { .. } => {
+                TriggerKind::Stick { .. }
+                | TriggerKind::Trigger { .. }
+                | TriggerKind::Motion { .. } => {
                     if rising {
                         st.fired = true;
                         out.push(TrigEvent::Fire(i));
@@ -767,8 +846,86 @@ pub struct GameInfo {
     pub game_mode: GameMode,
     pub game_exe: String,
     pub cfg: StickMouse,
+    pub gyro: GyroMouse,
     pub light: Option<[u8; 3]>,
     pub adaptive: AdaptiveTriggers,
+}
+
+/// Variacion (unidades crudas) por debajo de la cual el mando se considera quieto.
+const GYRO_STILL: i32 = 40;
+/// Tiempo quieto para tomar ese valor como el cero del giroscopio.
+const GYRO_STILL_MS: u64 = 1000;
+/// Giros mas lentos que esto (grados/s) no mueven el raton.
+const GYRO_DEADZONE_DPS: f32 = 0.4;
+
+/// Correccion de deriva: con el mando quieto un segundo, ese valor pasa a ser el cero.
+#[derive(Debug, Default)]
+struct GyroCalib {
+    bias: [f32; 3],
+    window_start: Option<u64>,
+    reference: [i16; 3],
+    sum: [f64; 3],
+    n: u32,
+}
+
+impl GyroCalib {
+    /// Devuelve la velocidad de giro corregida (unidades crudas).
+    fn update(&mut self, g: [i16; 3], now_ms: u64) -> [f32; 3] {
+        let moved = (0..3).any(|i| (g[i] as i32 - self.reference[i] as i32).abs() > GYRO_STILL);
+        if moved || self.window_start.is_none() {
+            self.window_start = Some(now_ms);
+            self.reference = g;
+            self.sum = [0.0; 3];
+            self.n = 0;
+        }
+        for (s, v) in self.sum.iter_mut().zip(g) {
+            *s += v as f64;
+        }
+        self.n += 1;
+        if now_ms.saturating_sub(self.window_start.unwrap_or(now_ms)) >= GYRO_STILL_MS {
+            for (b, s) in self.bias.iter_mut().zip(self.sum) {
+                *b = (s / self.n as f64) as f32;
+            }
+        }
+        [0, 1, 2].map(|i| g[i] as f32 - self.bias[i])
+    }
+}
+
+/// Si el giroscopio debe mover el raton ahora.
+fn gyro_engaged(g: &GyroMouse, pad: &PadState) -> bool {
+    match g.activation {
+        GyroActivation::Always => true,
+        GyroActivation::Touching => pad.touch[0].is_some(),
+        GyroActivation::Hold(b) => pad.buttons.has(b),
+    }
+}
+
+/// Velocidad del raton (pixeles/s) para una velocidad de giro corregida.
+fn gyro_velocity(rate: [f32; 3], g: &GyroMouse) -> (f32, f32) {
+    let dps = |v: f32| {
+        let d = v / GYRO_PER_DPS;
+        if d.abs() < GYRO_DEADZONE_DPS {
+            0.0
+        } else {
+            d
+        }
+    };
+    // Guinada (girar a los costados) mueve en X; cabeceo (subir o bajar el frente) en Y.
+    let vx = -dps(rate[1]) * g.speed;
+    let vy = -dps(rate[0]) * g.speed;
+    (vx, if g.invert_y { -vy } else { vy })
+}
+
+/// Mueve el raton con la parte entera acumulada y guarda el resto.
+fn flush_mouse(acc: &mut (f32, f32), simulate: bool) {
+    let (dx, dy) = (acc.0.trunc() as i32, acc.1.trunc() as i32);
+    if dx != 0 || dy != 0 {
+        acc.0 -= dx as f32;
+        acc.1 -= dy as f32;
+        if !simulate {
+            output::mouse_move(dx, dy);
+        }
+    }
 }
 
 fn game_is_active(mode: GameMode, exe: &str, enabled: bool, paused: bool, fg_exe: &str) -> bool {
@@ -886,11 +1043,17 @@ fn engine_loop(
     let mut feedback = Feedback::default();
     let mut last_out: Option<OutputState> = None;
     let mut test_triggers: Option<(AdaptiveTriggers, u64)> = None;
+    let mut calib = GyroCalib::default();
+    let mut gyro_rate = [0.0f32; 3];
+    let mut gyro_acc = (0.0f32, 0.0f32);
 
     loop {
         let msg = rx.recv_timeout(Duration::from_millis(5));
         match msg {
-            Ok(EngineMsg::Pad(p)) => pad = p,
+            Ok(EngineMsg::Pad(p)) => {
+                pad = p;
+                gyro_rate = calib.update(p.gyro, start.elapsed().as_millis() as u64);
+            }
             Ok(EngineMsg::Scripts(s)) => {
                 scripts = s;
                 let t: Vec<&TriggerKind> = scripts.iter().map(|s| &s.script.trigger).collect();
@@ -953,16 +1116,27 @@ fn engine_loop(
                 let (vx, vy) = stick_velocity(x, y, &cfg);
                 acc.0 += vx * dt;
                 acc.1 += vy * dt;
-                let (dx, dy) = (acc.0.trunc() as i32, acc.1.trunc() as i32);
-                if dx != 0 || dy != 0 {
-                    acc.0 -= dx as f32;
-                    acc.1 -= dy as f32;
-                    if !settings.simulate {
-                        output::mouse_move(dx, dy);
-                    }
-                }
+                flush_mouse(&mut acc, settings.simulate);
             }
             None => acc = (0.0, 0.0),
+        }
+
+        // Giroscopio como raton: el primer juego activo que lo tenga encendido.
+        let gyro_cfg = mice
+            .iter()
+            .find(|m| {
+                m.gyro.enabled && game_is_active(m.game_mode, &m.game_exe, enabled, paused, &fg)
+            })
+            .map(|m| m.gyro)
+            .filter(|g| gyro_engaged(g, &pad));
+        match gyro_cfg {
+            Some(g) => {
+                let (vx, vy) = gyro_velocity(gyro_rate, &g);
+                gyro_acc.0 += vx * dt;
+                gyro_acc.1 += vy * dt;
+                flush_mouse(&mut gyro_acc, settings.simulate);
+            }
+            None => gyro_acc = (0.0, 0.0),
         }
 
         let alive: Vec<bool> = scripts
@@ -1041,7 +1215,12 @@ fn effective_mode(s: &Script) -> RunMode {
     match (&s.trigger, s.run_mode) {
         // Soltar, toque corto y gestos no tienen "mantener": se ejecutan una vez.
         (
-            TriggerKind::Release { .. } | TriggerKind::Tap { .. } | TriggerKind::Touch { .. },
+            TriggerKind::Release { .. }
+            | TriggerKind::Tap { .. }
+            | TriggerKind::Touch { .. }
+            | TriggerKind::Motion {
+                gesture: MotionGesture::Shake,
+            },
             RunMode::RepeatWhileHeld,
         ) => RunMode::Once,
         (_, m) => m,
@@ -1113,6 +1292,7 @@ pub fn send_scripts(tx: &Sender<EngineMsg>, lib: &crate::script::Library) {
             game_mode: g.config.mode,
             game_exe: g.config.exe.clone(),
             cfg: g.config.stick_mouse,
+            gyro: g.config.gyro_mouse,
             light: g.config.light,
             adaptive: g.config.adaptive,
         })
@@ -1736,5 +1916,77 @@ mod tests {
         );
         // Soltar la capa con X apretado termina el de la capa.
         assert_eq!(step(&mut e, &[Button::Cross], 50), vec![TrigEvent::End(1)]);
+    }
+
+    fn tilted(ax: i16, ay: i16, az: i16) -> PadState {
+        PadState {
+            accel: [ax, ay, az],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn motion_tilt_and_shake() {
+        let tr = [
+            TriggerKind::Motion {
+                gesture: MotionGesture::TiltRight,
+            },
+            TriggerKind::Motion {
+                gesture: MotionGesture::Shake,
+            },
+        ];
+        let tr: Vec<&TriggerKind> = tr.iter().collect();
+        let a = [true, true];
+        let mut e = Evaluator::default();
+        // Quieto y plano: nada.
+        assert!(e.update(&tr, &a, &tilted(0, 8192, 0), 0).is_empty());
+        assert!(e.update(&tr, &a, &tilted(0, 8192, 0), 500).is_empty());
+        // Inclinado 45 grados a la derecha: cuenta recien a los 200 ms.
+        assert!(e.update(&tr, &a, &tilted(-5793, 5793, 0), 1000).is_empty());
+        assert!(e.update(&tr, &a, &tilted(-5793, 5793, 0), 1100).is_empty());
+        assert_eq!(
+            e.update(&tr, &a, &tilted(-5793, 5793, 0), 1250),
+            vec![TrigEvent::Fire(0)]
+        );
+        // Volver a plano lo termina.
+        assert_eq!(
+            e.update(&tr, &a, &tilted(0, 8192, 0), 1300),
+            vec![TrigEvent::End(0)]
+        );
+        // Sacudida: un pico de 3 g dispara una vez y no se repite enseguida.
+        assert_eq!(
+            e.update(&tr, &a, &tilted(24000, 8192, 0), 2000),
+            vec![TrigEvent::Fire(1)]
+        );
+        assert_eq!(
+            e.update(&tr, &a, &tilted(0, 8192, 0), 2010),
+            vec![TrigEvent::End(1)]
+        );
+        assert!(e.update(&tr, &a, &tilted(24000, 8192, 0), 2100).is_empty());
+        // Sin acelerometro (reporte basico) no hay inclinacion.
+        assert!(e.update(&tr, &a, &tilted(0, 0, 0), 3000).is_empty());
+    }
+
+    #[test]
+    fn gyro_drift_is_removed_when_still() {
+        let mut c = GyroCalib::default();
+        // Mando quieto con una deriva de 20 unidades en la guinada.
+        let mut out = [0.0; 3];
+        for t in (0..=1200).step_by(10) {
+            out = c.update([3, 20, -4], t);
+        }
+        assert!(out.iter().all(|v| v.abs() < 0.01), "{out:?}");
+        // Un giro real se ve sin la deriva.
+        let r = c.update([3, 520, -4], 1210);
+        assert!((r[1] - 500.0).abs() < 0.01);
+        let g = GyroMouse {
+            enabled: true,
+            speed: 10.0,
+            ..Default::default()
+        };
+        let (vx, vy) = gyro_velocity(r, &g);
+        // 500 / 16.384 = 30.5 grados/s hacia la izquierda -> 305 px/s a la izquierda.
+        assert!((vx + 305.2).abs() < 0.5, "{vx}");
+        assert_eq!(vy, 0.0);
     }
 }
