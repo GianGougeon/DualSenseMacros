@@ -53,8 +53,8 @@ component ScriptRow inherits Rectangle {
     in property <TreeRow> item;
     height: 44px;
     border-radius: 8px;
-    background: item.selected ? Theme.raised : ta.has-hover ? Theme.card-hover : transparent;
-    animate background { duration: 150ms; easing: ease-out; }
+    background: item.glow ? Theme.accent.with-alpha(0.32) : item.selected ? Theme.raised : ta.has-hover ? Theme.card-hover : transparent;
+    animate background { duration: item.glow ? 80ms : 450ms; easing: ease-out; }
     // Barra de acento a la izquierda cuando esta seleccionado.
     Rectangle {
         x: 0;

@@ -1212,6 +1212,40 @@ pub struct EngineStatus {
     pub log: VecDeque<LogLine>,
     /// Aumenta con cada linea nueva del registro.
     pub log_seq: u64,
+    /// Ultimos disparos (numero de disparo, clave del script), para que la UI los ilumine.
+    pub fired: VecDeque<(u64, String)>,
+    pub fire_seq: u64,
+    /// Ultimo choque: varios scripts disparados por el mismo movimiento del mando.
+    pub clash: Option<(u64, Vec<String>)>,
+}
+
+/// Cuantos disparos recientes se guardan para la UI.
+const FIRED_CAP: usize = 32;
+
+/// Anota los scripts disparados en una misma lectura del mando (y si chocaron).
+fn record_fired(status: &Arc<Mutex<EngineStatus>>, keys: &[String]) {
+    if keys.is_empty() {
+        return;
+    }
+    let Ok(mut st) = status.lock() else { return };
+    for k in keys {
+        st.fire_seq += 1;
+        let seq = st.fire_seq;
+        st.fired.push_back((seq, k.clone()));
+        while st.fired.len() > FIRED_CAP {
+            st.fired.pop_front();
+        }
+    }
+    let mut distinct: Vec<String> = Vec::new();
+    for k in keys {
+        if !distinct.contains(k) {
+            distinct.push(k.clone());
+        }
+    }
+    if distinct.len() >= 2 {
+        let seq = st.fire_seq;
+        st.clash = Some((seq, distinct));
+    }
 }
 
 pub fn script_is_active(s: &EngineScript, enabled: bool, paused: bool, fg_exe: &str) -> bool {
@@ -1418,7 +1452,11 @@ fn engine_loop(
 
         let triggers: Vec<&TriggerKind> = scripts.iter().map(|s| &s.script.trigger).collect();
         let script_layers: Vec<Option<Button>> = scripts.iter().map(|s| s.script.layer).collect();
+        let mut fired_now: Vec<String> = Vec::new();
         for ev in eval.update_layered(&triggers, &script_layers, &active, &pad, now_ms) {
+            if let TrigEvent::Fire(i) = ev {
+                fired_now.push(scripts[i].key.clone());
+            }
             match ev {
                 TrigEvent::Fire(i) => match on_fire(
                     &scripts[i],
@@ -1441,6 +1479,7 @@ fn engine_loop(
                 TrigEvent::End(i) => on_end(&scripts[i], &runs),
             }
         }
+        record_fired(&status, &fired_now);
 
         runs.retain(|_, r| !r.done.load(Ordering::Relaxed));
         if let Ok(mut st) = status.lock() {
@@ -2541,5 +2580,20 @@ mod tests {
         ];
         let tl = timeline(&steps);
         assert!(tl.bars.len() <= TIMELINE_MAX_BARS);
+    }
+
+    #[test]
+    fn records_fires_and_clashes() {
+        let status = Arc::new(Mutex::new(EngineStatus::default()));
+        record_fired(&status, &["g/a".into()]);
+        assert!(status.lock().unwrap().clash.is_none());
+        record_fired(&status, &["g/a".into(), "g/b".into()]);
+        let st = status.lock().unwrap();
+        assert_eq!(st.fire_seq, 3);
+        assert_eq!(st.fired.len(), 3);
+        assert_eq!(
+            st.clash,
+            Some((3, vec!["g/a".to_string(), "g/b".to_string()]))
+        );
     }
 }

@@ -433,6 +433,51 @@ export component Toast inherits Rectangle {
 }
 
 // Aparece despues de borrar un juego o un script: permite deshacerlo durante un rato.
+// Aviso de dos scripts disparados por el mismo movimiento del mando.
+export component ClashBar inherits Rectangle {
+    width: lay.preferred-width;
+    height: 48px;
+    border-radius: 12px;
+    background: Theme.raised;
+    border-width: 1px;
+    border-color: Theme.pressed;
+    opacity: App.clash-visible ? 1 : 0;
+    animate opacity { duration: 220ms; easing: ease-out; }
+    drop-shadow-blur: 24px;
+    drop-shadow-color: #00000090;
+    lay := HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 8px;
+        spacing: 10px;
+        Icon {
+            text: "\u{E7BA}";
+            color: Theme.pressed;
+        }
+        Text {
+            text: App.clash-text;
+            color: Theme.text;
+            font-size: 13px;
+            vertical-alignment: center;
+        }
+        ActionButton {
+            y: (parent.height - self.height) / 2;
+            text: "Ver " + App.clash-a;
+            clicked => { App.clash-go(0); }
+        }
+        ActionButton {
+            y: (parent.height - self.height) / 2;
+            text: "Ver " + App.clash-b;
+            clicked => { App.clash-go(1); }
+        }
+        IconButton {
+            y: (parent.height - self.height) / 2;
+            icon: "\u{E711}";
+            hint: "Cerrar";
+            clicked => { App.clash-dismiss(); }
+        }
+    }
+}
+
 export component UndoBar inherits Rectangle {
     width: lay.preferred-width;
     height: 48px;

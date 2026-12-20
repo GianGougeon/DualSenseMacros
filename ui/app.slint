@@ -5,7 +5,7 @@ import { App, Theme, TreeRow, StepRow, MapRow, SettingRow, LogRow, TemplateRow, 
 import { ActionButton, Icon, IconButton, PulseDot } from "widgets.slint";
 import { Sidebar } from "sidebar.slint";
 import { Editor } from "editor.slint";
-import { Dialogs, KeyPicker, LogPanel, Toast, UndoBar } from "dialogs.slint";
+import { ClashBar, Dialogs, KeyPicker, LogPanel, Toast, UndoBar } from "dialogs.slint";
 
 export { App, Theme, TreeRow, StepRow, MapRow, SettingRow, LogRow, TemplateRow, TouchPoint, TlBar }
 
@@ -191,6 +191,11 @@ export component AppWindow inherits Window {
     KeyPicker {
         width: 100%;
         height: 100%;
+    }
+    ClashBar {
+        x: (parent.width - self.width) / 2;
+        y: App.clash-visible ? 78px : -60px;
+        animate y { duration: 280ms; easing: ease-out; }
     }
     UndoBar {
         x: (parent.width - self.width) / 2;

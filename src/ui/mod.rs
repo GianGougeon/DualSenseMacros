@@ -17,7 +17,7 @@ use crate::script::{
 use crate::tray::{self, TrayEvent};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
@@ -164,6 +164,12 @@ struct Ctl {
     seq_rec: Option<(Instant, Instant, crate::pad::Buttons)>,
     /// "Tomar color" de un paso: cuenta regresiva desde este instante.
     color_pick: Option<(usize, Instant)>,
+    /// Ultimo disparo ya visto y scripts iluminados (clave -> cuando se disparo).
+    fire_seen: u64,
+    glow: HashMap<String, Instant>,
+    /// Ultimo choque visto y el que se muestra (cuando aparecio, scripts).
+    clash_seen: u64,
+    clash: Option<(Instant, Vec<(usize, usize)>)>,
 }
 
 /// Nombres de los otros scripts activos del juego que usan el mismo disparador.
@@ -187,6 +193,11 @@ fn conflict_text(scripts: &[Script], si: usize) -> String {
         others.join(", ")
     )
 }
+
+/// Cuanto brilla en la lista un script al dispararse.
+const GLOW_TIME: Duration = Duration::from_millis(600);
+/// Cuanto queda a la vista el aviso de scripts que chocan.
+const CLASH_TIME: Duration = Duration::from_secs(8);
 
 /// Segundos de cuenta regresiva de "Tomar color".
 const COLOR_PICK_SECS: u64 = 3;
@@ -920,6 +931,7 @@ impl Ctl {
                 detail: ss(format!("{n}")),
                 enabled: true,
                 running: false,
+                glow: false,
                 active_now: self.game_active(gi),
                 expanded,
                 selected: self.sel_game == Some(gi) && self.sel_script.is_none(),
@@ -937,6 +949,7 @@ impl Ctl {
                         }),
                         enabled: s.enabled,
                         running: self.running.contains(&format!("{}/{}", game.name, s.file)),
+                        glow: self.glow.contains_key(&format!("{}/{}", game.name, s.file)),
                         active_now: false,
                         expanded: false,
                         selected: self.sel_game == Some(gi) && self.sel_script == Some(si),
@@ -1224,6 +1237,80 @@ impl Ctl {
     }
 
     /// Barra de "Deshacer": el ultimo borrado y cuanto tiempo le queda.
+    /// Busca un script por su clave "Juego/archivo".
+    fn find_key(&self, key: &str) -> Option<(usize, usize)> {
+        self.lib.games.iter().enumerate().find_map(|(gi, g)| {
+            g.scripts
+                .iter()
+                .position(|s| format!("{}/{}", g.name, s.file) == key)
+                .map(|si| (gi, si))
+        })
+    }
+
+    /// Ilumina los scripts recien disparados y muestra los choques. Devuelve si hay que redibujar la lista.
+    fn tick_fired(&mut self, ui: &AppWindow) -> bool {
+        let g = ui.global::<App>();
+        let (fired, clash): (Vec<(u64, String)>, _) = match self.status.lock() {
+            Ok(st) => (
+                st.fired
+                    .iter()
+                    .filter(|(n, _)| *n > self.fire_seen)
+                    .cloned()
+                    .collect(),
+                st.clash.clone(),
+            ),
+            Err(_) => return false,
+        };
+        let mut changed = false;
+        let now = Instant::now();
+        for (n, key) in fired {
+            self.fire_seen = self.fire_seen.max(n);
+            changed |= self.glow.insert(key, now).is_none();
+        }
+        let before = self.glow.len();
+        self.glow.retain(|_, t| t.elapsed() < GLOW_TIME);
+        changed |= self.glow.len() != before;
+
+        if let Some((n, keys)) = clash {
+            if n > self.clash_seen {
+                self.clash_seen = n;
+                let found: Vec<(usize, usize)> =
+                    keys.iter().filter_map(|k| self.find_key(k)).collect();
+                if found.len() >= 2 {
+                    self.clash = Some((now, found));
+                }
+            }
+        }
+        if self
+            .clash
+            .as_ref()
+            .is_some_and(|(t, _)| t.elapsed() > CLASH_TIME)
+        {
+            self.clash = None;
+        }
+        match &self.clash {
+            Some((_, found)) => {
+                let name = |(gi, si): (usize, usize)| self.lib.games[gi].scripts[si].name.clone();
+                let extra = found.len().saturating_sub(2);
+                let text = if extra > 0 {
+                    format!("Chocan: {} y {} (+{extra})", name(found[0]), name(found[1]))
+                } else {
+                    format!("Chocan: {} y {}", name(found[0]), name(found[1]))
+                };
+                g.set_clash_text(ss(text));
+                g.set_clash_a(ss(name(found[0])));
+                g.set_clash_b(ss(name(found[1])));
+                g.set_clash_visible(true);
+            }
+            None => {
+                if g.get_clash_visible() {
+                    g.set_clash_visible(false);
+                }
+            }
+        }
+        changed
+    }
+
     fn refresh_undo(&mut self, ui: &AppWindow) {
         let g = ui.global::<App>();
         self.undo.retain(|(_, t)| t.elapsed() < UNDO_TIME);
@@ -1542,6 +1629,9 @@ impl Ctl {
         }
 
         self.refresh_undo(ui);
+        if self.tick_fired(ui) {
+            dirty = true;
+        }
 
         if self.toast.is_some() {
             if self
@@ -1631,6 +1721,10 @@ pub fn run(
         touches: Rc::new(VecModel::default()),
         seq_rec: None,
         color_pick: None,
+        fire_seen: 0,
+        glow: HashMap::new(),
+        clash_seen: 0,
+        clash: None,
     }));
 
     {
@@ -1733,6 +1827,20 @@ pub fn run(
     });
     on!(ui, ctl, on_undo, |c| {
         c.undo_last();
+    });
+    on!(ui, ctl, on_clash_go, |c, which| {
+        let target = c
+            .clash
+            .as_ref()
+            .and_then(|(_, found)| found.get(which as usize).copied());
+        if let Some((gi, si)) = target {
+            c.select_game(gi);
+            c.sel_script = Some(si);
+            c.stop_capture();
+        }
+    });
+    on!(ui, ctl, on_clash_dismiss, |c| {
+        c.clash = None;
     });
     on!(ui, ctl, on_undo_dismiss, |c| {
         c.undo.clear();

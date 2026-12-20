@@ -8,6 +8,8 @@ export struct TreeRow {
     detail: string,
     enabled: bool,
     running: bool,
+    // Se acaba de disparar (brilla un instante).
+    glow: bool,
     active-now: bool,
     expanded: bool,
     selected: bool,
@@ -244,6 +246,13 @@ export global App {
     in property <int> undo-secs;
     callback undo();
     callback undo-dismiss();
+    // Aviso de scripts que se dispararon con el mismo movimiento.
+    in property <bool> clash-visible;
+    in property <string> clash-text;
+    in property <string> clash-a;
+    in property <string> clash-b;
+    callback clash-go(int);
+    callback clash-dismiss();
 
     callback toggle-macros(bool);
     callback open-settings();
