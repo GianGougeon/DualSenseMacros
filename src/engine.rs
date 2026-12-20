@@ -160,6 +160,7 @@ impl Evaluator {
     }
 
     /// Evalua un reporte. `active[i]` indica si el script `i` puede dispararse.
+    #[cfg(test)]
     pub fn update(
         &mut self,
         triggers: &[&TriggerKind],
@@ -167,27 +168,52 @@ impl Evaluator {
         pad: &PadState,
         now_ms: u64,
     ) -> Vec<TrigEvent> {
+        let none = vec![None; triggers.len()];
+        self.update_layered(triggers, &none, active, pad, now_ms)
+    }
+
+    /// Igual que `update`, pero para cada script se ignora su boton de capa (`layers[i]`).
+    pub fn update_layered(
+        &mut self,
+        triggers: &[&TriggerKind],
+        layers: &[Option<Button>],
+        active: &[bool],
+        pad: &PadState,
+        now_ms: u64,
+    ) -> Vec<TrigEvent> {
         if self.states.len() != triggers.len() {
             self.reset(triggers, pad);
         }
+        let pads: Vec<PadState> = (0..triggers.len())
+            .map(|i| {
+                let mut p = *pad;
+                if let Some(b) = layers.get(i).copied().flatten() {
+                    p.buttons.set(b, false);
+                }
+                p
+            })
+            .collect();
         // Combinaciones activas que estan completas ahora mismo.
         let held_combos: Vec<Buttons> = triggers
             .iter()
-            .zip(active)
-            .filter(|(_, a)| **a)
-            .filter_map(|(t, _)| combo_set(t))
-            .filter(|s| pad.buttons.contains_all(*s))
+            .enumerate()
+            .filter(|(i, _)| active[*i])
+            .filter_map(|(i, t)| combo_set(t).filter(|s| pads[i].buttons.contains_all(*s)))
             .collect();
 
         let gestures = self.touch.update(pad, now_ms);
         let mut out = Vec::new();
         for (i, t) in triggers.iter().enumerate() {
             let st = &mut self.states[i];
-            let cond = condition(t, pad, st.held);
+            let cond = condition(t, &pads[i], st.held);
             let rising = cond && !st.held;
             let falling = !cond && st.held;
             st.held = cond;
             if !active[i] {
+                // Si se desactiva mientras estaba sostenido (p. ej. se solto la capa), termina.
+                if st.fired {
+                    out.push(TrigEvent::End(i));
+                }
                 st.fired = false;
                 st.press_at = None;
                 st.last_tap_at = None;
@@ -687,8 +713,35 @@ pub struct EngineScript {
     /// Identificador estable: "<juego>/<archivo>".
     pub key: String,
     pub script: Script,
+    pub game: String,
     pub game_mode: GameMode,
     pub game_exe: String,
+}
+
+/// Capa activa de cada juego: el primer boton de capa de sus scripts que esta apretado.
+fn active_layers<'a>(
+    scripts: &'a [EngineScript],
+    alive: &[bool],
+    pad: &PadState,
+) -> HashMap<&'a str, Button> {
+    let mut out: HashMap<&str, Button> = HashMap::new();
+    for (s, _) in scripts.iter().zip(alive).filter(|(_, a)| **a) {
+        if let Some(b) = s.script.layer.filter(|b| pad.buttons.has(*b)) {
+            out.entry(s.game.as_str())
+                .and_modify(|cur| {
+                    if (b as u32) < (*cur as u32) {
+                        *cur = b;
+                    }
+                })
+                .or_insert(b);
+        }
+    }
+    out
+}
+
+/// Un script se dispara solo si su capa coincide con la capa activa de su juego.
+fn layer_matches(s: &EngineScript, layers: &HashMap<&str, Button>) -> bool {
+    s.script.layer == layers.get(s.game.as_str()).copied()
 }
 
 pub enum EngineMsg {
@@ -912,24 +965,28 @@ fn engine_loop(
             None => acc = (0.0, 0.0),
         }
 
-        let active: Vec<bool> = scripts
+        let alive: Vec<bool> = scripts
             .iter()
             .map(|s| script_is_active(s, enabled, paused, &fg))
+            .collect();
+        let layers = active_layers(&scripts, &alive, &pad);
+        let active: Vec<bool> = scripts
+            .iter()
+            .zip(&alive)
+            .map(|(s, a)| *a && layer_matches(s, &layers))
             .collect();
 
         // Corta lo que ya no deberia correr (script borrado, desactivado o juego fuera de foco).
         for (key, r) in runs.iter() {
-            let still = scripts
-                .iter()
-                .zip(&active)
-                .any(|(s, a)| *a && &s.key == key);
+            let still = scripts.iter().zip(&alive).any(|(s, a)| *a && &s.key == key);
             if !still {
                 r.cancel.store(true, Ordering::Relaxed);
             }
         }
 
         let triggers: Vec<&TriggerKind> = scripts.iter().map(|s| &s.script.trigger).collect();
-        for ev in eval.update(&triggers, &active, &pad, now_ms) {
+        let script_layers: Vec<Option<Button>> = scripts.iter().map(|s| s.script.layer).collect();
+        for ev in eval.update_layered(&triggers, &script_layers, &active, &pad, now_ms) {
             match ev {
                 TrigEvent::Fire(i) => match on_fire(&scripts[i], &mut runs, &status, &settings) {
                     Fired::Started => feedback.flash(now_ms),
@@ -1042,6 +1099,7 @@ pub fn send_scripts(tx: &Sender<EngineMsg>, lib: &crate::script::Library) {
             g.scripts.iter().map(move |s| EngineScript {
                 key: format!("{}/{}", g.name, s.file),
                 script: s.clone(),
+                game: g.name.clone(),
                 game_mode: g.config.mode,
                 game_exe: g.config.exe.clone(),
             })
@@ -1613,6 +1671,7 @@ mod tests {
     fn activity_by_game_mode() {
         let mut s = EngineScript {
             key: "g/s".into(),
+            game: "g".into(),
             script: Script {
                 enabled: true,
                 ..Default::default()
@@ -1631,5 +1690,51 @@ mod tests {
         s.game_mode = GameMode::Always;
         s.script.enabled = false;
         assert!(!script_is_active(&s, true, false, "x"));
+    }
+
+    fn layered(name: &str, layer: Option<Button>, trigger: TriggerKind) -> EngineScript {
+        EngineScript {
+            key: format!("g/{name}"),
+            script: Script {
+                name: name.into(),
+                enabled: true,
+                layer,
+                trigger,
+                ..Default::default()
+            },
+            game: "g".into(),
+            game_mode: GameMode::Always,
+            game_exe: String::new(),
+        }
+    }
+
+    #[test]
+    fn layers_switch_which_scripts_fire() {
+        let scripts = vec![
+            layered("x", None, combo(&[Button::Cross])),
+            layered("mute+x", Some(Button::Mute), combo(&[Button::Cross])),
+        ];
+        let alive = [true, true];
+        let tr: Vec<&TriggerKind> = scripts.iter().map(|s| &s.script.trigger).collect();
+        let ly: Vec<Option<Button>> = scripts.iter().map(|s| s.script.layer).collect();
+        let mut e = Evaluator::default();
+        let step = |e: &mut Evaluator, b: &[Button], t: u64| {
+            let p = pad(b);
+            let layers = active_layers(&scripts, &alive, &p);
+            let act: Vec<bool> = scripts.iter().map(|s| layer_matches(s, &layers)).collect();
+            e.update_layered(&tr, &ly, &act, &p, t)
+        };
+        step(&mut e, &[], 0);
+        // Sin capa: X dispara el script comun.
+        assert_eq!(step(&mut e, &[Button::Cross], 10), vec![TrigEvent::Fire(0)]);
+        assert_eq!(step(&mut e, &[], 20), vec![TrigEvent::End(0)]);
+        // Con Mute mantenido: X dispara el de la capa (sin tener Mute en el combo).
+        assert!(step(&mut e, &[Button::Mute], 30).is_empty());
+        assert_eq!(
+            step(&mut e, &[Button::Mute, Button::Cross], 40),
+            vec![TrigEvent::Fire(1)]
+        );
+        // Soltar la capa con X apretado termina el de la capa.
+        assert_eq!(step(&mut e, &[Button::Cross], 50), vec![TrigEvent::End(1)]);
     }
 }

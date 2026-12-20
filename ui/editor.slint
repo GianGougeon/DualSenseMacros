@@ -530,6 +530,23 @@ component TriggerCard inherits Card {
             picked(i) => { App.set-trig-kind(self.order[i]); }
         }
         HorizontalLayout {
+            spacing: 12px;
+            Label { text: "Capa:"; }
+            IndexCombo {
+                width: 170px;
+                model: App.layer-names;
+                source: App.s-layer;
+                picked(i) => { App.set-layer(i); }
+            }
+            Hint {
+                text: App.s-layer == 0
+                    ? "Elegi un boton para que este script solo funcione mientras lo mantenes (sin sumarlo al combo)."
+                    : "Solo funciona mientras mantenes " + App.layer-names[App.s-layer] + ". Sin ese boton, el mismo disparador hace lo de los scripts sin capa.";
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
+        }
+        HorizontalLayout {
             spacing: 20px;
             Controller {
                 width: 470px;

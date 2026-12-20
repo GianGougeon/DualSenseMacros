@@ -232,6 +232,10 @@ export global App {
     callback set-name(string);
     callback set-enabled(bool);
     callback set-trig-kind(int);
+    // Capa: 0 ninguna, si no indice+1 de layer-names (botones).
+    in property <int> s-layer;
+    in property <[string]> layer-names;
+    callback set-layer(int);
     callback pad-click(int);
     callback take-from-pad();
     callback clear-combo();

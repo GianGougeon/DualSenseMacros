@@ -263,6 +263,9 @@ pub struct Script {
     pub run_mode: RunMode,
     /// Corta la secuencia si se suelta el disparador antes de terminar.
     pub cancel_on_release: bool,
+    /// Capa: solo se dispara mientras se mantiene este boton (que no hace falta incluir en el combo).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub layer: Option<Button>,
     pub steps: Vec<Step>,
     /// Nombre del archivo (sin .json) en el que esta guardado.
     #[serde(skip)]
@@ -277,6 +280,7 @@ impl Default for Script {
             trigger: TriggerKind::default(),
             run_mode: RunMode::Once,
             cancel_on_release: false,
+            layer: None,
             steps: Vec::new(),
             file: String::new(),
         }
@@ -695,6 +699,7 @@ mod tests {
             },
             run_mode: RunMode::Toggle,
             cancel_on_release: true,
+            layer: Some(Button::Mute),
             steps: vec![
                 Step {
                     jitter_ms: 0,

@@ -160,7 +160,7 @@ fn conflicts(scripts: &[Script], si: usize) -> Vec<String> {
     scripts
         .iter()
         .enumerate()
-        .filter(|(i, s)| *i != si && s.enabled && s.trigger == me.trigger)
+        .filter(|(i, s)| *i != si && s.enabled && s.trigger == me.trigger && s.layer == me.layer)
         .map(|(_, s)| s.name.clone())
         .collect()
 }
@@ -842,7 +842,10 @@ impl Ctl {
                         game: gi as i32,
                         script: si as i32,
                         name: ss(&s.name),
-                        detail: ss(s.trigger.describe()),
+                        detail: ss(match s.layer {
+                            Some(b) => format!("[{}] {}", b.label(), s.trigger.describe()),
+                            None => s.trigger.describe(),
+                        }),
                         enabled: s.enabled,
                         running: self.running.contains(&format!("{}/{}", game.name, s.file)),
                         active_now: false,
@@ -924,6 +927,11 @@ impl Ctl {
             g.set_s_enabled(s.enabled);
             g.set_trig_kind(trig_index(&s.trigger));
             g.set_trig_desc(ss(s.trigger.describe()));
+            g.set_s_layer(
+                s.layer
+                    .and_then(|b| Button::ALL.iter().position(|x| *x == b))
+                    .map_or(0, |i| i as i32 + 1),
+            );
             for b in selected_buttons(&s.trigger) {
                 sel[b as usize] = true;
             }
@@ -1400,6 +1408,10 @@ pub fn run(
         g.set_key_names(ModelRc::from(Rc::new(VecModel::from(keys))));
         let mice: Vec<SharedString> = MouseButton::ALL.iter().map(|b| ss(b.label())).collect();
         g.set_mouse_names(ModelRc::from(Rc::new(VecModel::from(mice))));
+        let layers: Vec<SharedString> = std::iter::once(ss("Sin capa"))
+            .chain(Button::ALL.iter().map(|b| ss(b.label())))
+            .collect();
+        g.set_layer_names(ModelRc::from(Rc::new(VecModel::from(layers))));
         let presets: Vec<SharedString> = TriggerPreset::ALL.iter().map(|p| ss(p.label())).collect();
         g.set_trigger_presets(ModelRc::from(Rc::new(VecModel::from(presets))));
     }
@@ -1750,6 +1762,12 @@ pub fn run(
                 *threshold = v.clamp(1, 255) as u8;
             }
         });
+    });
+    on!(ui, ctl, on_set_layer, |c, i| {
+        let layer = usize::try_from(i - 1)
+            .ok()
+            .and_then(|i| Button::ALL.get(i).copied());
+        c.edit(|s| s.layer = layer);
     });
     on!(ui, ctl, on_set_run_mode, |c, m| {
         c.edit(|s| {
