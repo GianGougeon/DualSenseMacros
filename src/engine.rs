@@ -1,4 +1,4 @@
-﻿//! Evalua disparadores y ejecuta secuencias en hilos.
+//! Evalua disparadores y ejecuta secuencias en hilos.
 
 use crate::feedback::{Feedback, FeedbackSettings, DEFAULT_LIGHT};
 use crate::hid::OutputState;
@@ -1901,11 +1901,11 @@ mod tests {
         let steps = vec![step(
             0,
             Action::Text {
-                text: "hÃ©!".into(),
+                text: "hé!".into(),
                 interval_ms: 0,
             },
         )];
-        assert_eq!(run(&steps), vec!["'h'", "'Ã©'", "'!'"]);
+        assert_eq!(run(&steps), vec!["'h'", "'é'", "'!'"]);
     }
 
     #[test]
