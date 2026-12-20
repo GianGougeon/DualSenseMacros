@@ -1,4 +1,4 @@
-//! Evalua disparadores y ejecuta secuencias en hilos.
+﻿//! Evalua disparadores y ejecuta secuencias en hilos.
 
 use crate::feedback::{Feedback, FeedbackSettings, DEFAULT_LIGHT};
 use crate::hid::OutputState;
@@ -544,6 +544,154 @@ pub fn steps_duration(steps: &[Step]) -> u64 {
         each.push(s.delay_ms as u64 + extra);
     }
     each.iter().sum()
+}
+
+// ---------------------------------------------------------------------------
+// Linea de tiempo del editor
+// ---------------------------------------------------------------------------
+
+/// Una barra de la linea de tiempo: algo presionado (o un instante) en una fila.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TimeBar {
+    pub row: usize,
+    pub start: u64,
+    pub dur: u64,
+    /// Paso que la genera (indice en la lista).
+    pub step: usize,
+}
+
+#[derive(Debug, Default, PartialEq)]
+pub struct Timeline {
+    /// Nombre de cada fila (tecla, boton del raton, "Texto"...), en orden de aparicion.
+    pub rows: Vec<String>,
+    pub bars: Vec<TimeBar>,
+    pub total: u64,
+}
+
+/// Tope de barras y de pasos recorridos (los "Repetir" grandes no cuelgan la interfaz).
+const TIMELINE_MAX_BARS: usize = 400;
+const TIMELINE_MAX_STEPS: usize = 5000;
+
+/// Arma la linea de tiempo de una pasada de los pasos (sin variacion aleatoria).
+/// Las esperas de condicion se muestran como un instante: no se sabe cuanto duran.
+pub fn timeline(steps: &[Step]) -> Timeline {
+    let mut tl = Timeline::default();
+    let row_of = |tl: &mut Timeline, name: String| -> usize {
+        match tl.rows.iter().position(|r| *r == name) {
+            Some(i) => i,
+            None => {
+                tl.rows.push(name);
+                tl.rows.len() - 1
+            }
+        }
+    };
+    // Teclas o botones abajo: fila -> (inicio, paso).
+    let mut open: HashMap<usize, (u64, usize)> = HashMap::new();
+    let mut repeats: HashMap<usize, u32> = HashMap::new();
+    let mut t: u64 = 0;
+    let mut i = 0;
+    let mut walked = 0;
+    while i < steps.len() && walked < TIMELINE_MAX_STEPS && tl.bars.len() < TIMELINE_MAX_BARS {
+        walked += 1;
+        let s = &steps[i];
+        t += s.delay_ms as u64;
+        let bar = |tl: &mut Timeline, row: usize, start: u64, dur: u64| {
+            tl.bars.push(TimeBar {
+                row,
+                start,
+                dur,
+                step: i,
+            });
+        };
+        match &s.action {
+            Action::KeyTap { key, hold_ms } => {
+                let r = row_of(&mut tl, key.name().to_string());
+                bar(&mut tl, r, t, *hold_ms as u64);
+                t += *hold_ms as u64;
+            }
+            Action::MouseClick { button, hold_ms } => {
+                let r = row_of(&mut tl, button.label().to_string());
+                bar(&mut tl, r, t, *hold_ms as u64);
+                t += *hold_ms as u64;
+            }
+            Action::KeyDown { key } => {
+                let r = row_of(&mut tl, key.name().to_string());
+                open.entry(r).or_insert((t, i));
+            }
+            Action::MouseDown { button } => {
+                let r = row_of(&mut tl, button.label().to_string());
+                open.entry(r).or_insert((t, i));
+            }
+            Action::KeyUp { key } => {
+                let r = row_of(&mut tl, key.name().to_string());
+                if let Some((start, from)) = open.remove(&r) {
+                    tl.bars.push(TimeBar {
+                        row: r,
+                        start,
+                        dur: t - start,
+                        step: from,
+                    });
+                }
+            }
+            Action::MouseUp { button } => {
+                let r = row_of(&mut tl, button.label().to_string());
+                if let Some((start, from)) = open.remove(&r) {
+                    tl.bars.push(TimeBar {
+                        row: r,
+                        start,
+                        dur: t - start,
+                        step: from,
+                    });
+                }
+            }
+            Action::Text { text, interval_ms } => {
+                let dur = text.chars().count().saturating_sub(1) as u64 * *interval_ms as u64;
+                let r = row_of(&mut tl, "Texto".into());
+                bar(&mut tl, r, t, dur);
+                t += dur;
+            }
+            Action::MouseMove { .. } | Action::Wheel { .. } => {
+                let r = row_of(&mut tl, "Raton".into());
+                bar(&mut tl, r, t, 0);
+            }
+            Action::WaitUntil { .. } => {
+                let r = row_of(&mut tl, "Condicion".into());
+                bar(&mut tl, r, t, 0);
+            }
+            Action::Repeat { steps: n, times } => {
+                let left = repeats.entry(i).or_insert(times.saturating_sub(1));
+                let back = (*n as usize).min(i);
+                if *left > 0 && back > 0 {
+                    *left -= 1;
+                    repeats.retain(|k, _| *k >= i || *k < i - back);
+                    i -= back;
+                    continue;
+                }
+                repeats.remove(&i);
+            }
+            Action::Wait | Action::CycleOption => {}
+        }
+        i += 1;
+    }
+    // Lo que quedo apretado se suelta al final (como hace la ejecucion real).
+    let mut left: Vec<_> = open.into_iter().collect();
+    left.sort();
+    for (row, (start, step)) in left {
+        tl.bars.push(TimeBar {
+            row,
+            start,
+            dur: t - start,
+            step,
+        });
+    }
+    tl.total = tl
+        .bars
+        .iter()
+        .map(|b| b.start + b.dur)
+        .max()
+        .unwrap_or(0)
+        .max(t);
+    tl
 }
 
 /// Ejecuta los pasos (una vez o en bucle) y al final suelta todo lo que haya quedado presionado.
@@ -1753,11 +1901,11 @@ mod tests {
         let steps = vec![step(
             0,
             Action::Text {
-                text: "hé!".into(),
+                text: "hÃ©!".into(),
                 interval_ms: 0,
             },
         )];
-        assert_eq!(run(&steps), vec!["'h'", "'é'", "'!'"]);
+        assert_eq!(run(&steps), vec!["'h'", "'Ã©'", "'!'"]);
     }
 
     #[test]
@@ -2329,5 +2477,69 @@ mod tests {
         }
         // Despues de cada disparo queda apuntando a la opcion siguiente (vuelve a la primera).
         assert_eq!(names, vec![1, 2, 0, 1]);
+    }
+
+    #[test]
+    fn timeline_bars_overlap_and_repeat() {
+        let down = |k| step(0, Action::KeyDown { key: Key(k) });
+        let up = |d, k| step(d, Action::KeyUp { key: Key(k) });
+        let steps = vec![
+            down(0x57), // W abajo en 0
+            step(
+                100,
+                Action::KeyTap {
+                    key: Key(0x41),
+                    hold_ms: 50,
+                },
+            ), // A 100..150
+            up(50, 0x57), // W arriba en 200
+            step(
+                10,
+                Action::KeyTap {
+                    key: Key(0x42),
+                    hold_ms: 20,
+                },
+            ), // B 210..230
+            step(0, Action::Repeat { steps: 1, times: 3 }), // B dos veces mas
+            down(0x45), // E queda apretada
+        ];
+        let tl = timeline(&steps);
+        assert_eq!(tl.rows, vec!["W", "A", "B", "E"]);
+        let w = tl.bars.iter().find(|b| b.row == 0).unwrap();
+        assert_eq!((w.start, w.dur, w.step), (0, 200, 0));
+        let a = tl.bars.iter().find(|b| b.row == 1).unwrap();
+        assert_eq!((a.start, a.dur), (100, 50));
+        let bs: Vec<u64> = tl
+            .bars
+            .iter()
+            .filter(|b| b.row == 2)
+            .map(|b| b.start)
+            .collect();
+        assert_eq!(bs, vec![210, 240, 270]);
+        assert_eq!(tl.total, 290);
+        let e = tl.bars.iter().find(|b| b.row == 3).unwrap();
+        assert_eq!((e.start, e.dur), (290, 0));
+    }
+
+    #[test]
+    fn timeline_caps_huge_repeats() {
+        let steps = vec![
+            step(
+                1,
+                Action::KeyTap {
+                    key: Key(0x41),
+                    hold_ms: 1,
+                },
+            ),
+            step(
+                0,
+                Action::Repeat {
+                    steps: 1,
+                    times: 100_000,
+                },
+            ),
+        ];
+        let tl = timeline(&steps);
+        assert!(tl.bars.len() <= TIMELINE_MAX_BARS);
     }
 }

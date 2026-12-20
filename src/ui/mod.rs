@@ -146,6 +146,10 @@ struct Ctl {
 
     tree: Rc<VecModel<TreeRow>>,
     steps: Rc<VecModel<StepRow>>,
+    tl_bars: Rc<VecModel<TlBar>>,
+    tl_rows: Rc<VecModel<SharedString>>,
+    /// Script al que corresponde el paso marcado en la linea de tiempo.
+    hl_for: Option<(usize, usize)>,
     pressed: Rc<VecModel<bool>>,
     selected_buttons: Rc<VecModel<bool>>,
     mapping: Rc<VecModel<MapRow>>,
@@ -1098,8 +1102,32 @@ impl Ctl {
             )));
             g.set_running_now(self.running.contains(&key));
             g.set_conflict_text(ss(conflict_text(&self.lib.games[gi].scripts, si)));
+            let tl = engine::timeline(&s.steps);
+            g.set_tl_total(tl.total.min(i32::MAX as u64) as i32);
+            sync_vec(
+                &self.tl_bars,
+                tl.bars
+                    .iter()
+                    .map(|b| TlBar {
+                        row: b.row as i32,
+                        start: b.start as i32,
+                        dur: b.dur as i32,
+                        step: b.step as i32,
+                        label: ss(&tl.rows[b.row]),
+                    })
+                    .collect(),
+            );
+            sync_vec(&self.tl_rows, tl.rows.into_iter().map(ss).collect());
+            // El paso marcado desde la linea de tiempo es de este script.
+            if self.hl_for != Some((gi, si)) {
+                self.hl_for = Some((gi, si));
+                g.set_hl_step(-1);
+            }
         } else {
             sync_vec(&self.steps, Vec::new());
+            sync_vec(&self.tl_bars, Vec::new());
+            sync_vec(&self.tl_rows, Vec::new());
+            self.hl_for = None;
         }
         sync_vec(&self.selected_buttons, sel);
 
@@ -1589,6 +1617,9 @@ pub fn run(
         dialog_input: None,
         tree: Rc::new(VecModel::default()),
         steps: Rc::new(VecModel::default()),
+        tl_bars: Rc::new(VecModel::default()),
+        tl_rows: Rc::new(VecModel::default()),
+        hl_for: None,
         pressed: Rc::new(VecModel::from(vec![false; Button::ALL.len()])),
         selected_buttons: Rc::new(VecModel::from(vec![false; Button::ALL.len()])),
         mapping: Rc::new(VecModel::default()),
@@ -1607,6 +1638,8 @@ pub fn run(
         let g = ui.global::<App>();
         g.set_tree(ModelRc::from(c.tree.clone()));
         g.set_steps(ModelRc::from(c.steps.clone()));
+        g.set_tl_bars(ModelRc::from(c.tl_bars.clone()));
+        g.set_tl_rows(ModelRc::from(c.tl_rows.clone()));
         g.set_pressed(ModelRc::from(c.pressed.clone()));
         g.set_sel_buttons(ModelRc::from(c.selected_buttons.clone()));
         g.set_mapping(ModelRc::from(c.mapping.clone()));

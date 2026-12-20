@@ -44,6 +44,15 @@ export struct StepRow {
     option: int,
 }
 
+// Una barra de la linea de tiempo del editor.
+export struct TlBar {
+    row: int,
+    start: int,
+    dur: int,
+    step: int,
+    label: string,
+}
+
 export struct MapRow {
     input: string,
     target: string,
@@ -181,6 +190,12 @@ export global App {
     in property <bool> trig-r2;
     in-out property <float> threshold;
     in property <int> run-mode;
+    // Linea de tiempo de los pasos.
+    in property <[string]> tl-rows;
+    in property <[TlBar]> tl-bars;
+    in property <int> tl-total;
+    // Paso marcado al hacer clic en una barra (-1 = ninguno).
+    in-out property <int> hl-step: -1;
     in-out property <bool> cancel-release;
     in property <[StepRow]> steps;
     in property <string> total-text;

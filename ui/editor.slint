@@ -706,7 +706,7 @@ component StepView inherits Rectangle {
     in property <int> count;
     height: 48px;
     border-radius: 8px;
-    background: ta.has-hover ? Theme.card-hover : transparent;
+    background: App.hl-step == root.index ? Theme.accent-soft : ta.has-hover ? Theme.card-hover : transparent;
     animate background { duration: 140ms; }
     ta := TouchArea { }
     HorizontalLayout {
@@ -853,7 +853,7 @@ component StepView inherits Rectangle {
             IndexCombo {
                 y: (parent.height - self.height) / 2;
                 height: 32px;
-                width: 170px;
+                width: 160px;
                 model: ["Hasta soltar", "Hasta apretar", "Hasta que aparezca", "Hasta que se vaya"];
                 source: root.info.wcond;
                 picked(v) => { App.step-wcond(root.index, v); }
@@ -878,16 +878,16 @@ component StepView inherits Rectangle {
                     border-width: 1px;
                     border-color: Theme.border;
                 }
-                Label { text: "en " + root.info.wx + ", " + root.info.wy; }
-                ActionButton {
+                Label { text: root.info.wx + "," + root.info.wy; }
+                IconButton {
                     y: (parent.height - self.height) / 2;
                     icon: "\u{EF3C}";
-                    text: "Tomar color";
+                    hint: "Tomar color: en 3 s guarda el punto bajo el raton";
                     clicked => { App.step-pick-color(root.index); }
                 }
                 NumField {
                     y: (parent.height - self.height) / 2;
-                    width: 92px;
+                    width: 84px;
                     maximum: 255;
                     unit: "toler.";
                     source: root.info.wtol;
@@ -896,7 +896,7 @@ component StepView inherits Rectangle {
             }
             NumField {
                 y: (parent.height - self.height) / 2;
-                width: 108px;
+                width: 118px;
                 maximum: 600000;
                 step: 500;
                 unit: "ms max";
@@ -904,7 +904,7 @@ component StepView inherits Rectangle {
                 edited(v) => { App.step-wtimeout(root.index, v); }
             }
             CheckBox {
-                text: "cortar si vence";
+                text: "cortar";
                 checked: root.info.wstop;
                 toggled => { App.step-wstop(root.index, self.checked); }
             }
@@ -971,6 +971,93 @@ component StepView inherits Rectangle {
                 hint: "Eliminar";
                 danger: true;
                 clicked => { App.step-remove(root.index); }
+            }
+        }
+    }
+}
+
+// Linea de tiempo: una fila por tecla o boton y una barra por cada vez que se aprieta.
+component TimelineView inherits VerticalLayout {
+    property <length> label-w: 110px;
+    property <length> row-h: 22px;
+    property <length> ruler-h: 18px;
+    property <string> tip: "Pasa el raton por una barra para ver sus tiempos; clic para marcar el paso.";
+    spacing: 8px;
+    padding-top: 6px;
+    Rectangle {
+        height: 1px;
+        background: Theme.border;
+    }
+    HorizontalLayout {
+        spacing: 10px;
+        Text {
+            text: "Linea de tiempo";
+            font-size: 13px;
+            font-weight: 600;
+            color: Theme.text;
+        }
+        Text {
+            text: root.tip;
+            font-size: 12px;
+            color: Theme.text-faint;
+            horizontal-stretch: 1;
+            overflow: elide;
+        }
+    }
+    area := Rectangle {
+        property <length> track-w: self.width - root.label-w - 8px;
+        property <float> total: max(1, App.tl-total);
+        height: root.ruler-h + App.tl-rows.length * root.row-h;
+        clip: true;
+        for r[i] in App.tl-rows : Rectangle {
+            x: 0;
+            y: root.ruler-h + i * root.row-h;
+            width: parent.width;
+            height: root.row-h;
+            background: Math.mod(i, 2) == 0 ? Theme.card-hover.with-alpha(0.35) : transparent;
+            Text {
+                x: 6px;
+                width: root.label-w - 12px;
+                text: r;
+                font-size: 11px;
+                color: Theme.text-dim;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+        for k in 5 : Rectangle {
+            x: root.label-w + area.track-w * k / 4;
+            y: root.ruler-h - 2px;
+            width: 1px;
+            height: parent.height - root.ruler-h + 2px;
+            background: Theme.border;
+        }
+        for k in 5 : Text {
+            x: k == 4 ? parent.width - 70px : root.label-w + area.track-w * k / 4 - (k == 0 ? 0 : 35px);
+            y: 0;
+            width: 70px;
+            height: root.ruler-h - 4px;
+            text: round(App.tl-total * k / 4) + " ms";
+            font-size: 10px;
+            color: Theme.text-faint;
+            horizontal-alignment: k == 0 ? left : k == 4 ? right : center;
+        }
+        for b in App.tl-bars : Rectangle {
+            x: root.label-w + area.track-w * b.start / area.total;
+            y: root.ruler-h + b.row * root.row-h + 5px;
+            width: max(5px, area.track-w * b.dur / area.total);
+            height: root.row-h - 10px;
+            border-radius: 3px;
+            background: App.hl-step == b.step ? Theme.accent.brighter(0.3) : bta.has-hover ? Theme.accent : Theme.accent.with-alpha(0.6);
+            animate background { duration: 120ms; }
+            bta := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { App.hl-step = b.step; }
+                changed has-hover => {
+                    if self.has-hover {
+                        root.tip = "Paso " + (b.step + 1) + " - " + b.label + ": desde " + b.start + " ms, dura " + b.dur + " ms";
+                    }
+                }
             }
         }
     }
@@ -1051,6 +1138,7 @@ component StepsCard inherits Card {
             index: i;
             count: App.steps.length;
         }
+        if App.tl-bars.length > 0 : TimelineView { }
     }
 }
 
