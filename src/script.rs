@@ -455,6 +455,8 @@ pub struct AppConfig {
     pub trigger_kick: bool,
     /// Aviso en pantalla sobre el juego.
     pub overlay: OverlayConfig,
+    /// Zonas muertas de sticks y gatillos (para mandos con juego o desgaste).
+    pub deadzones: crate::pad::Deadzones,
 }
 
 /// Aviso en pantalla: si esta encendido, donde aparece y para que eventos.
@@ -498,6 +500,7 @@ impl Default for AppConfig {
             battery_warning: true,
             trigger_kick: true,
             overlay: OverlayConfig::default(),
+            deadzones: crate::pad::Deadzones::default(),
         }
     }
 }

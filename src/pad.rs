@@ -420,6 +420,62 @@ impl Default for PadState {
     }
 }
 
+/// Zonas muertas globales, en porcentaje del recorrido (0 = sin zona muerta).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Deadzones {
+    pub stick_l: u8,
+    pub stick_r: u8,
+    pub l2: u8,
+    pub r2: u8,
+}
+
+/// Tope de cada zona muerta (%).
+pub const DEADZONE_MAX: u8 = 60;
+
+/// Zona muerta circular: dentro queda en el centro; fuera se reescala para llegar igual al borde.
+fn radial(x: u8, y: u8, pct: u8) -> (u8, u8) {
+    let dz = pct.min(DEADZONE_MAX) as f32 / 100.0;
+    if dz <= 0.0 {
+        return (x, y);
+    }
+    let nx = (x as f32 - 128.0) / 127.0;
+    let ny = (y as f32 - 128.0) / 127.0;
+    let m = (nx * nx + ny * ny).sqrt();
+    if m <= dz {
+        return (128, 128);
+    }
+    let k = ((m - dz) / (1.0 - dz)).min(1.0) / m;
+    let conv = |v: f32| (128.0 + v * k * 127.0).round().clamp(0.0, 255.0) as u8;
+    (conv(nx), conv(ny))
+}
+
+/// Zona muerta de un gatillo: lo que no la supera cuenta como suelto.
+fn linear(v: u8, pct: u8) -> u8 {
+    let dz = pct.min(DEADZONE_MAX) as f32 / 100.0;
+    if dz <= 0.0 {
+        return v;
+    }
+    let t = v as f32 / 255.0;
+    if t <= dz {
+        0
+    } else {
+        ((t - dz) / (1.0 - dz) * 255.0).round().clamp(0.0, 255.0) as u8
+    }
+}
+
+impl Deadzones {
+    /// Copia del estado del mando con las zonas muertas aplicadas.
+    pub fn apply(&self, p: &PadState) -> PadState {
+        let mut out = *p;
+        (out.lx, out.ly) = radial(p.lx, p.ly, self.stick_l);
+        (out.rx, out.ry) = radial(p.rx, p.ry, self.stick_r);
+        out.l2 = linear(p.l2, self.l2);
+        out.r2 = linear(p.r2, self.r2);
+        out
+    }
+}
+
 impl PadState {
     /// Posicion del stick normalizada a -1..1 (y positivo = arriba).
     pub fn stick(&self, s: Stick) -> (f32, f32) {
@@ -508,5 +564,36 @@ mod tests {
         p.rx = 0;
         p.ry = 255;
         assert_eq!(p.stick_dir(Stick::Right, 0.5), Some(Dir8::DownLeft));
+    }
+
+    #[test]
+    fn deadzones_center_and_rescale() {
+        let dz = Deadzones {
+            stick_l: 20,
+            stick_r: 0,
+            l2: 10,
+            r2: 0,
+        };
+        let mut p = PadState {
+            lx: 128 + 20, // 0.16: dentro de la zona
+            ly: 128,
+            rx: 140,
+            l2: 20, // 0.08: dentro
+            r2: 20,
+            ..Default::default()
+        };
+        let o = dz.apply(&p);
+        assert_eq!((o.lx, o.ly), (128, 128));
+        assert_eq!(o.rx, 140); // sin zona muerta no cambia
+        assert_eq!((o.l2, o.r2), (0, 20));
+        // El borde sigue llegando al maximo.
+        p.lx = 255;
+        p.l2 = 255;
+        let o = dz.apply(&p);
+        assert_eq!((o.lx, o.l2), (255, 255));
+        // Justo afuera de la zona arranca cerca del centro (sin salto).
+        p.lx = 128 + 30; // 0.236
+        let o = dz.apply(&p);
+        assert!(o.lx > 128 && o.lx < 140, "{}", o.lx);
     }
 }

@@ -88,6 +88,8 @@ enum Dialog {
     ProfileName(usize, Option<usize>),
     /// Se importa un juego que ya existe (indice del existente).
     ImportChoice(Box<crate::script::ExportFile>, usize),
+    /// Zonas muertas con el mando en vivo.
+    Calibration,
 }
 
 impl Dialog {
@@ -107,6 +109,7 @@ impl Dialog {
             Dialog::Templates => 12,
             Dialog::ProfileName(..) => 10,
             Dialog::ImportChoice(..) => 13,
+            Dialog::Calibration => 14,
         }
     }
 }
@@ -343,6 +346,7 @@ fn engine_settings(c: &crate::script::AppConfig) -> engine::EngineSettings {
             trigger_kick: c.trigger_kick,
         },
         overlay: c.overlay,
+        deadzones: c.deadzones,
     }
 }
 
@@ -1380,6 +1384,10 @@ impl Ctl {
                 "Por ejemplo: A pie, En auto, Menu.".into(),
             ),
             Dialog::ProfileName(_, Some(_)) => ("Renombrar perfil".into(), String::new()),
+            Dialog::Calibration => (
+                "Zonas muertas".into(),
+                "Mueve los sticks y aprieta los gatillos: el punto gris es lo que manda el mando y el de color lo que usan las macros. Sube la zona muerta si un stick se mueve solo.".into(),
+            ),
             Dialog::ImportChoice(f, _) => (
                 "Importar juego".into(),
                 format!(
@@ -1789,6 +1797,34 @@ impl Ctl {
             c => format!("DualSense - {}", c.label()),
         }));
         g.set_battery(ss(pad.battery.map(|b| format!("{b}%")).unwrap_or_default()));
+        if let Dialog::Calibration = self.dialog {
+            let dz = self.lib.config.deadzones;
+            let fixed = dz.apply(&pad);
+            // Coordenadas de pantalla: -1..1 con y hacia abajo.
+            let norm = |v: u8| (v as f32 - 128.0) / 127.0;
+            g.set_cal_raw(ModelRc::from(Rc::new(VecModel::from(vec![
+                norm(pad.lx),
+                norm(pad.ly),
+                norm(pad.rx),
+                norm(pad.ry),
+                pad.l2 as f32 / 255.0,
+                pad.r2 as f32 / 255.0,
+            ]))));
+            g.set_cal_fixed(ModelRc::from(Rc::new(VecModel::from(vec![
+                norm(fixed.lx),
+                norm(fixed.ly),
+                norm(fixed.rx),
+                norm(fixed.ry),
+                fixed.l2 as f32 / 255.0,
+                fixed.r2 as f32 / 255.0,
+            ]))));
+            g.set_dz_values(ModelRc::from(Rc::new(VecModel::from(vec![
+                dz.stick_l as i32,
+                dz.stick_r as i32,
+                dz.l2 as i32,
+                dz.r2 as i32,
+            ]))));
+        }
         g.set_fg_exe(ss(&fg));
         g.set_fg_blocked(blocked);
         if fg != self.fg_exe {
@@ -2102,6 +2138,22 @@ pub fn run(
             c.sync_settings();
             crate::overlay::show("Aviso en pantalla: aca aparece", corner);
         }
+    });
+    on!(ui, ctl, on_open_calibration, |c| {
+        c.dialog = Dialog::Calibration;
+    });
+    on!(ui, ctl, on_set_deadzone, |c, which, v| {
+        let v = v.clamp(0, crate::pad::DEADZONE_MAX as i32) as u8;
+        let dz = &mut c.lib.config.deadzones;
+        match which {
+            0 => dz.stick_l = v,
+            1 => dz.stick_r = v,
+            2 => dz.l2 = v,
+            _ => dz.r2 = v,
+        }
+        let r = c.lib.save_config();
+        c.report(r);
+        c.sync_settings();
     });
     on!(ui, ctl, on_test_overlay, |c| {
         crate::overlay::show(

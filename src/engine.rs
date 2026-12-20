@@ -1048,6 +1048,8 @@ pub struct EngineSettings {
     pub feedback: FeedbackSettings,
     /// Aviso en pantalla.
     pub overlay: OverlayConfig,
+    /// Zonas muertas que se aplican al mando antes de todo lo demas.
+    pub deadzones: crate::pad::Deadzones,
 }
 
 /// Que evento produjo un aviso en pantalla.
@@ -1077,6 +1079,7 @@ impl Default for EngineSettings {
             simulate: false,
             feedback: FeedbackSettings::default(),
             overlay: OverlayConfig::default(),
+            deadzones: crate::pad::Deadzones::default(),
         }
     }
 }
@@ -1427,7 +1430,9 @@ fn engine_loop(
     loop {
         let msg = rx.recv_timeout(Duration::from_millis(5));
         match msg {
-            Ok(EngineMsg::Pad(p)) => {
+            Ok(EngineMsg::Pad(raw)) => {
+                // Disparadores, capas y raton ven el mando con las zonas muertas aplicadas.
+                let p = settings.deadzones.apply(&raw);
                 pad = p;
                 if let Ok(mut l) = live_pad.lock() {
                     *l = p;

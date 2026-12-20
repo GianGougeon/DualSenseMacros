@@ -2,7 +2,7 @@
 
 import { CheckBox, LineEdit, ListView, ScrollView, Switch } from "std-widgets.slint";
 import { App, Theme, SettingRow, LogRow, TemplateRow } from "state.slint";
-import { ActionButton, Card, Icon, IconButton, PulseDot, Segmented } from "widgets.slint";
+import { ActionButton, Card, Icon, IconButton, NumField, PulseDot, Segmented } from "widgets.slint";
 import { Controller } from "controller.slint";
 
 component Backdrop inherits Rectangle {
@@ -50,9 +50,106 @@ component SettingLine inherits Rectangle {
     }
 }
 
+// Circulo de un stick: zona muerta, posicion cruda (gris) y corregida (color).
+component StickView inherits VerticalLayout {
+    in property <string> label;
+    in property <int> which;
+    property <length> size: 150px;
+    property <float> rx: App.cal-raw[root.which * 2];
+    property <float> ry: App.cal-raw[root.which * 2 + 1];
+    property <float> fx: App.cal-fixed[root.which * 2];
+    property <float> fy: App.cal-fixed[root.which * 2 + 1];
+    property <int> dz: App.dz-values[root.which];
+    spacing: 8px;
+    alignment: start;
+    Text { text: root.label; font-size: 13px; font-weight: 600; color: Theme.text; horizontal-alignment: center; }
+    Rectangle {
+        width: root.size;
+        height: root.size;
+        border-radius: root.size / 2;
+        background: Theme.bg;
+        border-width: 1px;
+        border-color: Theme.border;
+        // Zona muerta.
+        Rectangle {
+            width: root.size * root.dz / 100;
+            height: self.width;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            border-radius: self.width / 2;
+            background: Theme.accent-soft;
+            border-width: 1px;
+            border-color: Theme.accent.with-alpha(0.5);
+        }
+        Rectangle { x: parent.width / 2; width: 1px; background: Theme.border; }
+        Rectangle { y: parent.height / 2; height: 1px; background: Theme.border; }
+        // Crudo.
+        Rectangle {
+            width: 10px;
+            height: 10px;
+            border-radius: 5px;
+            background: Theme.text-faint;
+            x: (parent.width - self.width) / 2 + root.rx * (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2 + root.ry * (parent.height - self.height) / 2;
+        }
+        // Corregido.
+        Rectangle {
+            width: 12px;
+            height: 12px;
+            border-radius: 6px;
+            background: Theme.accent;
+            x: (parent.width - self.width) / 2 + root.fx * (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2 + root.fy * (parent.height - self.height) / 2;
+        }
+    }
+    HorizontalLayout {
+        alignment: center;
+        NumField {
+            width: 110px;
+            minimum: 0;
+            maximum: 60;
+            unit: "% zona";
+            source: root.dz;
+            edited(v) => { App.set-deadzone(root.which, v); }
+        }
+    }
+}
+
+// Barra de un gatillo: recorrido crudo, zona muerta y valor corregido.
+component TriggerView inherits HorizontalLayout {
+    in property <string> label;
+    in property <int> which;
+    property <float> raw: App.cal-raw[root.which + 2];
+    property <float> fixed: App.cal-fixed[root.which + 2];
+    property <int> dz: App.dz-values[root.which];
+    spacing: 12px;
+    Text { text: root.label; width: 26px; font-size: 13px; font-weight: 600; color: Theme.text; vertical-alignment: center; }
+    Rectangle {
+        height: 18px;
+        y: (parent.height - self.height) / 2;
+        horizontal-stretch: 1;
+        border-radius: 5px;
+        background: Theme.bg;
+        border-width: 1px;
+        border-color: Theme.border;
+        clip: true;
+        Rectangle { x: 0; width: parent.width * root.dz / 100; background: Theme.accent-soft; }
+        Rectangle { x: 0; y: 0; width: parent.width * root.raw; height: parent.height / 2; background: Theme.text-faint; }
+        Rectangle { x: 0; y: parent.height / 2; width: parent.width * root.fixed; height: parent.height / 2; background: Theme.accent; }
+    }
+    NumField {
+        width: 110px;
+        minimum: 0;
+        maximum: 60;
+        unit: "% zona";
+        source: root.dz;
+        edited(v) => { App.set-deadzone(root.which, v); }
+    }
+}
+
 export component Dialogs inherits Rectangle {
     property <bool> open: App.dialog-open;
-    property <bool> wide: App.dialog == 6 || App.dialog == 7 || App.dialog == 11;
+    property <bool> wide: App.dialog == 6 || App.dialog == 7 || App.dialog == 11 || App.dialog == 14;
     Backdrop { open: root.open; }
     card := Card {
         visible: root.open || self.opacity > 0.01;
@@ -228,8 +325,32 @@ export component Dialogs inherits Rectangle {
                     }
                 }
                 HorizontalLayout {
-                    alignment: end;
+                    spacing: 8px;
                     padding-top: 10px;
+                    ActionButton {
+                        icon: "\u{E7C8}";
+                        text: "Zonas muertas...";
+                        clicked => { App.open-calibration(); }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    ActionButton { icon: "\u{E73E}"; text: "Listo"; primary: true; clicked => { App.dialog-cancel(); } }
+                }
+            }
+            // 14: zonas muertas
+            if App.dialog == 14 : VerticalLayout {
+                spacing: 14px;
+                HorizontalLayout {
+                    spacing: 16px;
+                    alignment: center;
+                    StickView { label: "Stick izquierdo"; which: 0; }
+                    StickView { label: "Stick derecho"; which: 1; }
+                }
+                TriggerView { label: "L2"; which: 2; }
+                TriggerView { label: "R2"; which: 3; }
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: end;
+                    ActionButton { text: "Volver a Ajustes"; clicked => { App.open-settings(); } }
                     ActionButton { icon: "\u{E73E}"; text: "Listo"; primary: true; clicked => { App.dialog-cancel(); } }
                 }
             }

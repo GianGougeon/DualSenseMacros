@@ -263,6 +263,12 @@ export global App {
     in property <bool> ov-loop;
     in property <bool> ov-profile;
     callback set-ov-corner(int);
+    // Zonas muertas: [lx, ly, rx, ry, l2, r2] crudos y corregidos; % de cada zona [stick L, stick R, L2, R2].
+    in property <[float]> cal-raw;
+    in property <[float]> cal-fixed;
+    in property <[int]> dz-values;
+    callback open-calibration();
+    callback set-deadzone(int, int);
     callback test-overlay();
     // Buscador de la barra lateral.
     callback search-changed(string);
