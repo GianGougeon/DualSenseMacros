@@ -9,8 +9,8 @@ use crate::pad::{
     GYRO_PER_DPS, TOUCH_W,
 };
 use crate::script::{
-    cycle_options, Action, GameMode, GyroActivation, GyroMouse, OverlayConfig, RunMode, Script,
-    Step, StickMouse, TriggerKind, WaitCond,
+    cycle_options, Action, GameMode, GyroActivation, GyroMouse, OverlayConfig, ProfileTarget,
+    RunMode, Script, Step, StickMouse, TriggerKind, WaitCond,
 };
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -437,7 +437,12 @@ pub trait Sink {
     fn pixel(&mut self, _x: i32, _y: i32) -> Option<[u8; 3]> {
         None
     }
+    /// Pide cambiar el perfil del juego del script.
+    fn profile(&mut self, _target: &ProfileTarget) {}
 }
+
+/// Recibe los pedidos de cambio de perfil de una ejecucion (los atiende el motor).
+pub type ProfileHook = Arc<dyn Fn(&ProfileTarget) + Send + Sync>;
 
 /// De donde sale el estado del mando mientras corre una ejecucion.
 pub type PadSource = Arc<dyn Fn() -> PadState + Send + Sync>;
@@ -669,6 +674,10 @@ pub fn timeline(steps: &[Step]) -> Timeline {
                 }
                 repeats.remove(&i);
             }
+            Action::Profile { .. } => {
+                let r = row_of(&mut tl, "Perfil".into());
+                bar(&mut tl, r, t, 0);
+            }
             Action::Wait | Action::CycleOption => {}
         }
         i += 1;
@@ -801,6 +810,7 @@ pub fn run_steps<S: Sink>(sink: &mut S, steps: &[Step], looped: bool, flags: &Ru
                     }
                 }
                 Action::CycleOption => {}
+                Action::Profile { target } => sink.profile(target),
             }
             i += 1;
         }
@@ -874,6 +884,8 @@ pub struct RunCtx {
     pub simulate: bool,
     /// Estado del mando en vivo (para "Esperar condicion").
     pub pad: Option<PadSource>,
+    /// A donde van los pedidos de "Cambiar perfil".
+    pub profile: Option<ProfileHook>,
 }
 
 /// Envuelve un destino real (o ninguno, en simulacion) y anota cada accion.
@@ -945,6 +957,17 @@ impl<S: Sink> Sink for LogSink<S> {
     fn pixel(&mut self, x: i32, y: i32) -> Option<[u8; 3]> {
         // Leer la pantalla no envia nada, asi que vale tambien en simulacion.
         output::pixel(x, y)
+    }
+    fn profile(&mut self, target: &ProfileTarget) {
+        if let Some(h) = &self.ctx.profile {
+            h(target);
+        }
+        let what = match target {
+            ProfileTarget::Next => "siguiente".to_string(),
+            ProfileTarget::Prev => "anterior".to_string(),
+            ProfileTarget::Named(n) => format!("\"{n}\""),
+        };
+        self.log(format!("Cambia al perfil {what}"));
     }
 }
 
@@ -1091,6 +1114,39 @@ fn active_layers<'a>(
 }
 
 /// Un script se dispara solo si su capa coincide con la capa activa de su juego.
+/// Si el script funciona con el perfil activo de su juego.
+fn profile_matches(s: &EngineScript, games: &[GameInfo], active: &HashMap<String, usize>) -> bool {
+    let Some(p) = &s.script.profile else {
+        return true;
+    };
+    let Some(g) = games.iter().find(|g| g.name == s.game) else {
+        return true;
+    };
+    if g.profiles.is_empty() {
+        return true;
+    }
+    let i = active.get(&s.game).copied().unwrap_or(0);
+    g.profiles.get(i) == Some(p)
+}
+
+/// Aplica un cambio de perfil. Devuelve el nombre del perfil nuevo si cambio.
+fn switch_profile(
+    games: &[GameInfo],
+    active: &mut HashMap<String, usize>,
+    game: &str,
+    target: &ProfileTarget,
+) -> Option<String> {
+    let g = games.iter().find(|g| g.name == game)?;
+    let cur = active
+        .get(game)
+        .copied()
+        .unwrap_or(0)
+        .min(g.profiles.len().saturating_sub(1));
+    let next = target.resolve(&g.profiles, cur)?;
+    active.insert(game.to_string(), next);
+    (next != cur).then(|| g.profiles[next].clone())
+}
+
 fn layer_matches(s: &EngineScript, layers: &HashMap<&str, Button>) -> bool {
     s.script.layer == layers.get(s.game.as_str()).copied()
 }
@@ -1110,11 +1166,16 @@ pub enum EngineMsg {
     TestTriggers(AdaptiveTriggers),
     /// La app se cierra: devuelve los gatillos a la normalidad.
     Shutdown,
+    /// Elige el perfil activo de un juego (desde la interfaz).
+    SetProfile(String, usize),
 }
 
 /// Configuracion de stick como raton de un juego, con lo necesario para saber si esta activo.
 #[derive(Clone, Debug)]
 pub struct GameInfo {
+    pub name: String,
+    /// Perfiles del juego (vacio = sin perfiles).
+    pub profiles: Vec<String>,
     pub game_mode: GameMode,
     pub game_exe: String,
     pub cfg: StickMouse,
@@ -1240,6 +1301,8 @@ pub struct EngineStatus {
     pub fire_seq: u64,
     /// Ultimo choque: varios scripts disparados por el mismo movimiento del mando.
     pub clash: Option<(u64, Vec<String>)>,
+    /// Perfil activo de cada juego que tiene perfiles (juego -> indice).
+    pub profiles: HashMap<String, usize>,
 }
 
 /// Cuantos disparos recientes se guardan para la UI.
@@ -1351,6 +1414,8 @@ fn engine_loop(
     let mut test_triggers: Option<(AdaptiveTriggers, u64)> = None;
     let mut calib = GyroCalib::default();
     let mut cycles: HashMap<String, usize> = HashMap::new();
+    let mut profiles: HashMap<String, usize> = HashMap::new();
+    let profile_reqs: Arc<Mutex<Vec<(String, ProfileTarget)>>> = Arc::new(Mutex::new(Vec::new()));
     let live_pad = Arc::new(Mutex::new(PadState::default()));
     let pad_source: PadSource = {
         let live = live_pad.clone();
@@ -1378,7 +1443,28 @@ fn engine_loop(
             Ok(EngineMsg::Enabled(e)) => enabled = e,
             Ok(EngineMsg::Paused(p)) => paused = p,
             Ok(EngineMsg::Settings(s)) => settings = s,
-            Ok(EngineMsg::Games(m)) => mice = m,
+            Ok(EngineMsg::Games(m)) => {
+                mice = m;
+                // Si un juego perdio perfiles, su indice vuelve a uno valido.
+                for g in &mice {
+                    if let Some(i) = profiles.get_mut(&g.name) {
+                        if *i >= g.profiles.len() {
+                            *i = 0;
+                        }
+                    }
+                }
+            }
+            Ok(EngineMsg::SetProfile(game, i)) => {
+                if let Ok(mut q) = profile_reqs.lock() {
+                    let name = mice
+                        .iter()
+                        .find(|g| g.name == game)
+                        .and_then(|g| g.profiles.get(i).cloned());
+                    if let Some(n) = name {
+                        q.push((game, ProfileTarget::Named(n)));
+                    }
+                }
+            }
             Ok(EngineMsg::StopAll) => {
                 for r in runs.values() {
                     r.cancel.store(true, Ordering::Relaxed);
@@ -1459,9 +1545,33 @@ fn engine_loop(
             None => gyro_acc = (0.0, 0.0),
         }
 
+        // Cambios de perfil pedidos por los scripts o por la interfaz.
+        let reqs: Vec<(String, ProfileTarget)> = profile_reqs
+            .lock()
+            .map(|mut q| std::mem::take(&mut *q))
+            .unwrap_or_default();
+        for (game, target) in reqs {
+            if let Some(name) = switch_profile(&mice, &mut profiles, &game, &target) {
+                feedback.pulse(now_ms, 1);
+                push_log(&status, &game, format!("Perfil: {name}"));
+                notice(
+                    &settings.overlay,
+                    NoticeKind::Profile,
+                    format!("{game}: perfil {name}"),
+                );
+            }
+        }
+        if let Ok(mut st) = status.lock() {
+            if st.profiles != profiles {
+                st.profiles = profiles.clone();
+            }
+        }
+
         let alive: Vec<bool> = scripts
             .iter()
-            .map(|s| script_is_active(s, enabled, paused, &fg))
+            .map(|s| {
+                script_is_active(s, enabled, paused, &fg) && profile_matches(s, &mice, &profiles)
+            })
             .collect();
         let layers = active_layers(&scripts, &alive, &pad);
         let active: Vec<bool> = scripts
@@ -1494,6 +1604,7 @@ fn engine_loop(
                         status: &status,
                         settings: &settings,
                         pad: &pad_source,
+                        profile_reqs: &profile_reqs,
                     },
                 ) {
                     Fired::Started => {
@@ -1589,6 +1700,7 @@ struct FireCtx<'a> {
     status: &'a Arc<Mutex<EngineStatus>>,
     settings: &'a EngineSettings,
     pad: &'a PadSource,
+    profile_reqs: &'a Arc<Mutex<Vec<(String, ProfileTarget)>>>,
 }
 
 fn on_fire(s: &EngineScript, cx: &mut FireCtx) -> Fired {
@@ -1626,6 +1738,15 @@ fn on_fire(s: &EngineScript, cx: &mut FireCtx) -> Fired {
         status: Some(status.clone()),
         simulate: settings.simulate,
         pad: Some(cx.pad.clone()),
+        profile: Some({
+            let q = cx.profile_reqs.clone();
+            let game = s.game.clone();
+            Arc::new(move |t: &ProfileTarget| {
+                if let Ok(mut q) = q.lock() {
+                    q.push((game.clone(), t.clone()));
+                }
+            })
+        }),
     };
     runs.insert(s.key.clone(), spawn_run(steps, looped, ctx));
     if mode == RunMode::Toggle {
@@ -1664,6 +1785,8 @@ pub fn send_scripts(tx: &Sender<EngineMsg>, lib: &crate::script::Library) {
         .games
         .iter()
         .map(|g| GameInfo {
+            name: g.name.clone(),
+            profiles: g.config.profiles.clone(),
             game_mode: g.config.mode,
             game_exe: g.config.exe.clone(),
             cfg: g.config.stick_mouse,
@@ -2179,6 +2302,7 @@ mod tests {
             status: Some(status.clone()),
             simulate: true,
             pad: None,
+            profile: None,
         };
         let mut sink: LogSink<Rec> = LogSink::new(None, ctx);
         let steps = vec![step(
@@ -2542,6 +2666,7 @@ mod tests {
             ..Default::default()
         };
         let pad_source: PadSource = Arc::new(PadState::default);
+        let reqs = Arc::new(Mutex::new(Vec::new()));
         let mut runs = HashMap::new();
         let mut cycles = HashMap::new();
         let mut names = Vec::new();
@@ -2552,6 +2677,7 @@ mod tests {
                 status: &status,
                 settings: &settings,
                 pad: &pad_source,
+                profile_reqs: &reqs,
             };
             assert_eq!(on_fire(&s, &mut cx), Fired::Started);
             // Espera a que termine para poder dispararlo otra vez.
@@ -2642,5 +2768,83 @@ mod tests {
             st.clash,
             Some((3, vec!["g/a".to_string(), "g/b".to_string()]))
         );
+    }
+
+    #[test]
+    fn profiles_choose_active_scripts() {
+        let games = vec![GameInfo {
+            name: "g".into(),
+            profiles: vec!["A pie".into(), "En auto".into()],
+            game_mode: GameMode::Always,
+            game_exe: String::new(),
+            cfg: StickMouse::default(),
+            gyro: GyroMouse::default(),
+            light: None,
+            adaptive: AdaptiveTriggers::default(),
+        }];
+        let mk = |p: Option<&str>| EngineScript {
+            key: "g/x".into(),
+            script: Script {
+                profile: p.map(String::from),
+                ..Default::default()
+            },
+            game: "g".into(),
+            game_mode: GameMode::Always,
+            game_exe: String::new(),
+        };
+        let mut active = HashMap::new();
+        // Arranca en el primer perfil.
+        assert!(profile_matches(&mk(Some("A pie")), &games, &active));
+        assert!(!profile_matches(&mk(Some("En auto")), &games, &active));
+        assert!(profile_matches(&mk(None), &games, &active));
+
+        let next = switch_profile(&games, &mut active, "g", &ProfileTarget::Next);
+        assert_eq!(next.as_deref(), Some("En auto"));
+        assert!(profile_matches(&mk(Some("En auto")), &games, &active));
+        // Siguiente desde el ultimo vuelve al primero; anterior tambien da la vuelta.
+        switch_profile(&games, &mut active, "g", &ProfileTarget::Next);
+        assert_eq!(active["g"], 0);
+        switch_profile(&games, &mut active, "g", &ProfileTarget::Prev);
+        assert_eq!(active["g"], 1);
+        // Pedir el que ya esta activo no cuenta como cambio; uno inexistente no hace nada.
+        let same = switch_profile(
+            &games,
+            &mut active,
+            "g",
+            &ProfileTarget::Named("En auto".into()),
+        );
+        assert_eq!(same, None);
+        let none = switch_profile(
+            &games,
+            &mut active,
+            "g",
+            &ProfileTarget::Named("Menu".into()),
+        );
+        assert_eq!(none, None);
+        assert_eq!(active["g"], 1);
+    }
+
+    #[test]
+    fn profile_step_asks_the_engine() {
+        let got = Arc::new(Mutex::new(Vec::new()));
+        let g2 = got.clone();
+        let ctx = RunCtx {
+            name: "p".into(),
+            status: None,
+            simulate: true,
+            pad: None,
+            profile: Some(Arc::new(move |t: &ProfileTarget| {
+                g2.lock().unwrap().push(t.clone());
+            })),
+        };
+        let mut sink: LogSink<Rec> = LogSink::new(None, ctx);
+        let steps = vec![step(
+            0,
+            Action::Profile {
+                target: ProfileTarget::Prev,
+            },
+        )];
+        run_steps(&mut sink, &steps, false, &RunFlags::default());
+        assert_eq!(*got.lock().unwrap(), vec![ProfileTarget::Prev]);
     }
 }

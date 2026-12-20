@@ -11,8 +11,8 @@ use crate::pad::{
 };
 use crate::recorder::{self, HookMode, PadEvent, PadInput, PadRecorder, Target};
 use crate::script::{
-    Action, GameMode, GyroActivation, Library, RunMode, Script, Step, Trashed, TriggerKind,
-    WaitCond,
+    Action, GameMode, GyroActivation, Library, ProfileTarget, RunMode, Script, Step, Trashed,
+    TriggerKind, WaitCond,
 };
 use crate::tray::{self, TrayEvent};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, Timer, TimerMode, VecModel};
@@ -84,6 +84,8 @@ enum Dialog {
     RenameGame(usize),
     Settings,
     Templates,
+    /// Nombre de un perfil nuevo (None) o a renombrar (Some(indice)).
+    ProfileName(usize, Option<usize>),
 }
 
 impl Dialog {
@@ -101,6 +103,7 @@ impl Dialog {
             Dialog::RenameGame(_) => 10,
             Dialog::Settings => 11,
             Dialog::Templates => 12,
+            Dialog::ProfileName(..) => 10,
         }
     }
 }
@@ -174,6 +177,11 @@ struct Ctl {
     history: Vec<EditSnapshot>,
     /// Texto del buscador de la barra lateral.
     search: String,
+    /// Perfil activo de cada juego, segun el motor.
+    active_profiles: HashMap<String, usize>,
+    game_profiles: Rc<VecModel<SharedString>>,
+    profile_names: Rc<VecModel<SharedString>>,
+    profile_targets: Rc<VecModel<SharedString>>,
 }
 
 /// Version anterior de un script (se encuentra por juego y archivo).
@@ -466,6 +474,7 @@ fn action_kind(a: &Action) -> i32 {
         Action::Repeat { .. } => 10,
         Action::WaitUntil { .. } => 11,
         Action::CycleOption => 12,
+        Action::Profile { .. } => 13,
     }
 }
 
@@ -511,6 +520,9 @@ fn make_action(kind: i32, old: &Action) -> Action {
             stop_on_timeout: false,
         },
         12 => Action::CycleOption,
+        13 => Action::Profile {
+            target: ProfileTarget::Next,
+        },
         _ => Action::Wait,
     }
 }
@@ -550,7 +562,19 @@ fn wait_fields(a: &Action) -> (i32, i32, [u8; 3], i32, i32, i32, i32, bool) {
     }
 }
 
-fn step_row(step: &Step, capturing: bool, option: i32) -> StepRow {
+/// Numero del paso "Cambiar perfil" en su selector (0 siguiente, 1 anterior, 2+ perfil).
+fn profile_target_index(t: &ProfileTarget, profiles: &[String]) -> i32 {
+    match t {
+        ProfileTarget::Next => 0,
+        ProfileTarget::Prev => 1,
+        ProfileTarget::Named(n) => profiles
+            .iter()
+            .position(|p| p == n)
+            .map_or(0, |i| i as i32 + 2),
+    }
+}
+
+fn step_row(step: &Step, capturing: bool, option: i32, profiles: &[String]) -> StepRow {
     let a = &step.action;
     let (wcond, wbutton, [r, g, b], wx, wy, wtol, wtimeout, wstop) = wait_fields(a);
     let (hold, dx, dy, delta) = match a {
@@ -596,6 +620,10 @@ fn step_row(step: &Step, capturing: bool, option: i32) -> StepRow {
         wtimeout,
         wstop,
         option,
+        prof: match a {
+            Action::Profile { target } => profile_target_index(target, profiles),
+            _ => 0,
+        },
     }
 }
 
@@ -1030,7 +1058,10 @@ impl Ctl {
                 game: gi as i32,
                 script: -1,
                 name: ss(&game.name),
-                detail: ss(format!("{n}")),
+                detail: ss(match self.active_profile(gi) {
+                    Some(p) => format!("{p} · {n}"),
+                    None => format!("{n}"),
+                }),
                 enabled: true,
                 running: false,
                 glow: false,
@@ -1102,6 +1133,26 @@ impl Ctl {
             g.set_gy_on(gy.enabled);
             g.set_gy_speed(gy.speed.round() as i32);
             g.set_gy_invert(gy.invert_y);
+            let profiles = &gm.config.profiles;
+            sync_vec(&self.game_profiles, profiles.iter().map(ss).collect());
+            g.set_game_profile_active(if profiles.is_empty() {
+                -1
+            } else {
+                self.active_profiles.get(&gm.name).copied().unwrap_or(0) as i32
+            });
+            sync_vec(
+                &self.profile_names,
+                std::iter::once(ss("Todos los perfiles"))
+                    .chain(profiles.iter().map(ss))
+                    .collect(),
+            );
+            sync_vec(
+                &self.profile_targets,
+                [ss("Siguiente perfil"), ss("Perfil anterior")]
+                    .into_iter()
+                    .chain(profiles.iter().map(|p| ss(format!("Perfil: {p}"))))
+                    .collect(),
+            );
             g.set_gy_act(
                 GYRO_ACTIVATIONS
                     .iter()
@@ -1143,6 +1194,18 @@ impl Ctl {
             g.set_s_enabled(s.enabled);
             g.set_trig_kind(trig_index(&s.trigger));
             g.set_trig_desc(ss(s.trigger.describe()));
+            g.set_s_profile(
+                s.profile
+                    .as_ref()
+                    .and_then(|p| {
+                        self.lib.games[gi]
+                            .config
+                            .profiles
+                            .iter()
+                            .position(|x| x == p)
+                    })
+                    .map_or(0, |i| i as i32 + 1),
+            );
             g.set_s_layer(
                 s.layer
                     .and_then(|b| Button::ALL.iter().position(|x| *x == b))
@@ -1208,7 +1271,12 @@ impl Ctl {
                     if st.action == Action::CycleOption {
                         option += 1;
                     }
-                    step_row(st, capturing == Some(i), option)
+                    step_row(
+                        st,
+                        capturing == Some(i),
+                        option,
+                        &self.lib.games[gi].config.profiles,
+                    )
                 })
                 .collect();
             sync_vec(&self.steps, rows);
@@ -1304,6 +1372,11 @@ impl Ctl {
             ),
             Dialog::NewGame => ("Nuevo juego".into(), "Se crea una carpeta para sus scripts.".into()),
             Dialog::RenameGame(_) => ("Renombrar juego".into(), String::new()),
+            Dialog::ProfileName(_, None) => (
+                "Nuevo perfil".into(),
+                "Por ejemplo: A pie, En auto, Menu.".into(),
+            ),
+            Dialog::ProfileName(_, Some(_)) => ("Renombrar perfil".into(), String::new()),
             Dialog::Settings => ("Ajustes".into(), String::new()),
             Dialog::Templates => (
                 "Plantillas".into(),
@@ -1352,6 +1425,62 @@ impl Ctl {
     }
 
     /// Barra de "Deshacer": el ultimo borrado y cuanto tiempo le queda.
+    /// Nombre del perfil activo de un juego (si tiene perfiles).
+    fn active_profile(&self, gi: usize) -> Option<&str> {
+        let g = &self.lib.games[gi];
+        if g.config.profiles.is_empty() {
+            return None;
+        }
+        let i = self.active_profiles.get(&g.name).copied().unwrap_or(0);
+        g.config.profiles.get(i).map(String::as_str)
+    }
+
+    /// Cambia el nombre de un perfil (o lo borra con `None`) en el juego y en sus scripts.
+    fn change_profile(&mut self, gi: usize, pi: usize, new: Option<String>) {
+        let Some(old) = self.lib.games[gi].config.profiles.get(pi).cloned() else {
+            return;
+        };
+        match &new {
+            Some(n) => self.lib.games[gi].config.profiles[pi] = n.clone(),
+            None => {
+                self.lib.games[gi].config.profiles.remove(pi);
+            }
+        }
+        let r = self.lib.save_game_config(gi);
+        self.report(r);
+        for si in 0..self.lib.games[gi].scripts.len() {
+            let s = &mut self.lib.games[gi].scripts[si];
+            let mut changed = false;
+            if s.profile.as_deref() == Some(old.as_str()) {
+                s.profile = new.clone();
+                changed = true;
+            }
+            for st in &mut s.steps {
+                if let Action::Profile {
+                    target: ProfileTarget::Named(n),
+                } = &mut st.action
+                {
+                    if *n == old {
+                        match &new {
+                            Some(x) => *n = x.clone(),
+                            None => {
+                                st.action = Action::Profile {
+                                    target: ProfileTarget::Next,
+                                }
+                            }
+                        }
+                        changed = true;
+                    }
+                }
+            }
+            if changed {
+                let r = self.lib.save_script(gi, si);
+                self.report(r);
+            }
+        }
+        self.sync_engine();
+    }
+
     /// Busca un script por su clave "Juego/archivo".
     fn find_key(&self, key: &str) -> Option<(usize, usize)> {
         self.lib.games.iter().enumerate().find_map(|(gi, g)| {
@@ -1651,11 +1780,15 @@ impl Ctl {
         g.set_stick_matching(matching);
 
         // Scripts en ejecucion.
-        let (running, estops) = self
+        let (running, estops, profiles) = self
             .status
             .lock()
-            .map(|s| (s.running.clone(), s.estops))
+            .map(|s| (s.running.clone(), s.estops, s.profiles.clone()))
             .unwrap_or_default();
+        if profiles != self.active_profiles {
+            self.active_profiles = profiles;
+            dirty = true;
+        }
         if self.log_open {
             self.refresh_log();
         }
@@ -1705,6 +1838,8 @@ impl Ctl {
                             let shared = self.shared.clone();
                             Arc::new(move || shared.lock().map(|s| s.pad).unwrap_or_default())
                         }),
+                        // La prueba no cambia el perfil del juego.
+                        profile: None,
                     };
                     let flags = engine::spawn_run(steps.clone(), false, ctx);
                     self.dialog = Dialog::Testing(flags);
@@ -1842,6 +1977,10 @@ pub fn run(
         clash: None,
         history: Vec::new(),
         search: String::new(),
+        active_profiles: HashMap::new(),
+        game_profiles: Rc::new(VecModel::default()),
+        profile_names: Rc::new(VecModel::default()),
+        profile_targets: Rc::new(VecModel::default()),
     }));
 
     {
@@ -1850,6 +1989,9 @@ pub fn run(
         g.set_tree(ModelRc::from(c.tree.clone()));
         g.set_steps(ModelRc::from(c.steps.clone()));
         g.set_tl_bars(ModelRc::from(c.tl_bars.clone()));
+        g.set_game_profiles(ModelRc::from(c.game_profiles.clone()));
+        g.set_profile_names(ModelRc::from(c.profile_names.clone()));
+        g.set_profile_targets(ModelRc::from(c.profile_targets.clone()));
         g.set_tl_rows(ModelRc::from(c.tl_rows.clone()));
         g.set_pressed(ModelRc::from(c.pressed.clone()));
         g.set_sel_buttons(ModelRc::from(c.selected_buttons.clone()));
@@ -1959,6 +2101,58 @@ pub fn run(
     });
     on!(ui, ctl, on_undo, |c| {
         c.undo_last();
+    });
+    on!(ui, ctl, on_pick_profile, |c, i| {
+        if let Some(gi) = c.sel_game {
+            let name = c.lib.games[gi].name.clone();
+            let _ = c.tx.send(EngineMsg::SetProfile(name, i as usize));
+        }
+    });
+    on!(ui, ctl, on_ask_add_profile, |c| {
+        if let Some(gi) = c.sel_game {
+            c.dialog_input = Some(String::new());
+            c.dialog = Dialog::ProfileName(gi, None);
+        }
+    });
+    on!(ui, ctl, on_ask_rename_profile, |c, i| {
+        if let Some(gi) = c.sel_game {
+            if let Some(p) = c.lib.games[gi].config.profiles.get(i as usize) {
+                c.dialog_input = Some(p.clone());
+                c.dialog = Dialog::ProfileName(gi, Some(i as usize));
+            }
+        }
+    });
+    on!(ui, ctl, on_delete_profile, |c, i| {
+        if let Some(gi) = c.sel_game {
+            c.change_profile(gi, i as usize, None);
+            c.toast(
+                "Perfil borrado: sus scripts ahora funcionan en todos los perfiles",
+                false,
+            );
+        }
+    });
+    on!(ui, ctl, on_set_script_profile, |c, i| {
+        let Some(gi) = c.sel_game else { return };
+        let p = usize::try_from(i - 1)
+            .ok()
+            .and_then(|i| c.lib.games[gi].config.profiles.get(i).cloned());
+        c.edit(|s| s.profile = p);
+    });
+    on!(ui, ctl, on_step_profile, |c, i, v| {
+        let Some(gi) = c.sel_game else { return };
+        let target = match v {
+            0 => ProfileTarget::Next,
+            1 => ProfileTarget::Prev,
+            n => match c.lib.games[gi].config.profiles.get(n as usize - 2) {
+                Some(p) => ProfileTarget::Named(p.clone()),
+                None => return,
+            },
+        };
+        c.edit_step(i as usize, |st| {
+            if let Action::Profile { target: t } = &mut st.action {
+                *t = target;
+            }
+        });
     });
     on!(ui, ctl, on_undo_shortcut, |c| {
         c.undo_shortcut();
@@ -2637,6 +2831,27 @@ pub fn run(
                     if let Some(gi) = c.report(r) {
                         c.select_game(gi);
                     }
+                }
+            }
+            Dialog::ProfileName(gi, which) => {
+                let taken = c.lib.games[gi]
+                    .config
+                    .profiles
+                    .iter()
+                    .enumerate()
+                    .any(|(i, p)| *p == text && Some(i) != which);
+                if text.is_empty() || taken {
+                    if taken {
+                        c.toast("Ya hay un perfil con ese nombre", true);
+                    }
+                    c.dialog = Dialog::ProfileName(gi, which);
+                } else if let Some(pi) = which {
+                    c.change_profile(gi, pi, Some(text));
+                } else {
+                    c.lib.games[gi].config.profiles.push(text);
+                    let r = c.lib.save_game_config(gi);
+                    c.report(r);
+                    c.sync_engine();
                 }
             }
             Dialog::RenameGame(gi) => {

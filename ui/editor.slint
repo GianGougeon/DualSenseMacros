@@ -55,6 +55,55 @@ component Welcome inherits Card {
     }
 }
 
+// Ficha de un perfil del juego: clic lo activa; lapiz renombra; x borra.
+component ProfileChip inherits Rectangle {
+    in property <string> text;
+    in property <bool> active;
+    callback clicked;
+    callback rename;
+    callback remove;
+    height: 32px;
+    width: lay.preferred-width;
+    border-radius: 8px;
+    background: root.active ? Theme.accent : ta.has-hover ? Theme.card-hover : Theme.bg;
+    border-width: 1px;
+    border-color: root.active ? Theme.accent : Theme.border;
+    animate background { duration: 140ms; }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    lay := HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 4px;
+        spacing: 2px;
+        Text {
+            text: root.text;
+            color: root.active ? #ffffff : Theme.text;
+            font-size: 13px;
+            font-weight: root.active ? 600 : 400;
+            vertical-alignment: center;
+        }
+        Rectangle { width: 4px; }
+        IconButton {
+            y: (parent.height - self.height) / 2;
+            width: 22px;
+            height: 22px;
+            icon: "\u{E70F}";
+            hint: "Renombrar";
+            clicked => { root.rename(); }
+        }
+        IconButton {
+            y: (parent.height - self.height) / 2;
+            width: 22px;
+            height: 22px;
+            icon: "\u{E711}";
+            hint: "Borrar perfil";
+            clicked => { root.remove(); }
+        }
+    }
+}
+
 component GameCard inherits Card {
     VerticalLayout {
         padding: 18px;
@@ -265,6 +314,29 @@ component GameCard inherits Card {
                 toggled => { App.set-gy-invert(self.checked); }
             }
             Rectangle { horizontal-stretch: 1; }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            Label { text: "Perfiles:"; }
+            for p[i] in App.game-profiles : ProfileChip {
+                text: p;
+                active: i == App.game-profile-active;
+                clicked => { App.pick-profile(i); }
+                rename => { App.ask-rename-profile(i); }
+                remove => { App.delete-profile(i); }
+            }
+            ActionButton {
+                icon: "\u{E710}";
+                text: "Perfil";
+                clicked => { App.ask-add-profile(); }
+            }
+            Hint {
+                text: App.game-profiles.length == 0
+                    ? "Sin perfiles: todos los scripts funcionan siempre. Con perfiles (ej. A pie, En auto) cambias de juego de scripts con un paso 'Cambiar perfil'."
+                    : "Clic en un perfil para activarlo ahora. Cada script elige su perfil en el editor.";
+                vertical-alignment: center;
+                horizontal-stretch: 1;
+            }
         }
     }
 }
@@ -633,9 +705,16 @@ component TriggerCard inherits Card {
                 source: App.s-layer;
                 picked(i) => { App.set-layer(i); }
             }
+            if App.game-profiles.length > 0 : Label { text: "Perfil:"; }
+            if App.game-profiles.length > 0 : IndexCombo {
+                width: 170px;
+                model: App.profile-names;
+                source: App.s-profile;
+                picked(i) => { App.set-script-profile(i); }
+            }
             Hint {
                 text: App.s-layer == 0
-                    ? "Elegi un boton para que este script solo funcione mientras lo mantenes (sin sumarlo al combo)."
+                    ? "Capa: elegi un boton para que este script solo funcione mientras lo mantenes (sin sumarlo al combo)."
                     : "Solo funciona mientras mantenes " + App.layer-names[App.s-layer] + ". Sin ese boton, el mismo disparador hace lo de los scripts sin capa.";
                 vertical-alignment: center;
                 horizontal-stretch: 1;
@@ -748,7 +827,7 @@ component StepView inherits Rectangle {
             y: (parent.height - self.height) / 2;
             height: 32px;
             width: 150px;
-            model: ["Tecla (pulsar)", "Tecla abajo", "Tecla arriba", "Clic raton", "Raton abajo", "Raton arriba", "Mover raton", "Rueda", "Esperar", "Escribir texto", "Repetir", "Esperar condicion", "Opcion (ciclo)"];
+            model: ["Tecla (pulsar)", "Tecla abajo", "Tecla arriba", "Clic raton", "Raton abajo", "Raton arriba", "Mover raton", "Rueda", "Esperar", "Escribir texto", "Repetir", "Esperar condicion", "Opcion (ciclo)", "Cambiar perfil"];
             source: root.info.kind;
             picked(k) => { App.step-kind(root.index, k); }
         }
@@ -908,6 +987,19 @@ component StepView inherits Rectangle {
                 checked: root.info.wstop;
                 toggled => { App.step-wstop(root.index, self.checked); }
             }
+        }
+        if root.info.kind == 13 : HorizontalLayout {
+            spacing: 6px;
+            alignment: start;
+            IndexCombo {
+                y: (parent.height - self.height) / 2;
+                height: 32px;
+                width: 190px;
+                model: App.profile-targets;
+                source: root.info.prof;
+                picked(v) => { App.step-profile(root.index, v); }
+            }
+            if App.game-profiles.length == 0 : Label { text: "este juego todavia no tiene perfiles"; }
         }
         if root.info.kind == 12 : Text {
             text: "Opcion " + root.info.option + ": los pasos de abajo";
@@ -1116,6 +1208,7 @@ component StepsCard inherits Card {
             ActionButton { icon: "\u{E8D2}"; text: "Texto"; clicked => { App.add-step(9); } }
             ActionButton { icon: "\u{E8EE}"; text: "Repetir"; clicked => { App.add-step(10); } }
             ActionButton { icon: "\u{E916}"; text: "Esperar condicion"; clicked => { App.add-step(11); } }
+            if App.game-profiles.length > 0 : ActionButton { icon: "\u{E8AB}"; text: "Cambiar perfil"; clicked => { App.add-step(13); } }
             if App.run-mode == 3 : ActionButton { icon: "\u{E8AB}"; text: "Nueva opcion"; primary: true; clicked => { App.add-step(12); } }
         }
         Rectangle {

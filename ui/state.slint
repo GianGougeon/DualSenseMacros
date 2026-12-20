@@ -44,6 +44,8 @@ export struct StepRow {
     wstop: bool,
     // Opcion del modo Ciclo a la que pertenece el paso (en los separadores, la que empieza).
     option: int,
+    // Cambiar perfil: 0 siguiente, 1 anterior, 2+ indice del perfil + 2.
+    prof: int,
 }
 
 // Una barra de la linea de tiempo del editor.
@@ -295,6 +297,20 @@ export global App {
     in property <int> s-layer;
     in property <[string]> layer-names;
     callback set-layer(int);
+    // Perfiles del juego elegido y el activo ahora (-1 si no tiene).
+    in property <[string]> game-profiles;
+    in property <int> game-profile-active;
+    // Selector de perfil del script: 0 todos, si no indice+1.
+    in property <[string]> profile-names;
+    in property <int> s-profile;
+    // Opciones del paso "Cambiar perfil": siguiente, anterior y cada perfil.
+    in property <[string]> profile-targets;
+    callback pick-profile(int);
+    callback ask-add-profile();
+    callback ask-rename-profile(int);
+    callback delete-profile(int);
+    callback set-script-profile(int);
+    callback step-profile(int, int);
     callback pad-click(int);
     callback take-from-pad();
     callback clear-combo();

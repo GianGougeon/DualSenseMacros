@@ -152,6 +152,9 @@ pub struct GameConfig {
     /// Resistencia de L2 y R2 mientras el juego esta activo.
     #[serde(skip_serializing_if = "AdaptiveTriggers::is_off")]
     pub adaptive: AdaptiveTriggers,
+    /// Perfiles del juego (ej. "A pie", "En auto"). Vacio = sin perfiles.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub profiles: Vec<String>,
 }
 
 /// Que hace que se dispare un script.
@@ -306,6 +309,33 @@ pub enum Action {
     },
     /// Separador del modo Ciclo: lo que sigue es la opcion siguiente.
     CycleOption,
+    /// Cambia el perfil activo del juego.
+    Profile {
+        target: ProfileTarget,
+    },
+}
+
+/// A que perfil cambia el paso "Cambiar perfil".
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ProfileTarget {
+    Next,
+    Prev,
+    Named(String),
+}
+
+impl ProfileTarget {
+    /// Indice del perfil al que se cambia desde `current` (None si no existe).
+    pub fn resolve(&self, profiles: &[String], current: usize) -> Option<usize> {
+        let n = profiles.len();
+        if n == 0 {
+            return None;
+        }
+        match self {
+            ProfileTarget::Next => Some((current + 1) % n),
+            ProfileTarget::Prev => Some((current + n - 1) % n),
+            ProfileTarget::Named(name) => profiles.iter().position(|p| p == name),
+        }
+    }
 }
 
 /// Condicion de "Esperar condicion".
@@ -365,6 +395,9 @@ pub struct Script {
     /// Capa: solo se dispara mientras se mantiene este boton (que no hace falta incluir en el combo).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub layer: Option<Button>,
+    /// Perfil en el que funciona (ninguno = en todos).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
     pub steps: Vec<Step>,
     /// Nombre del archivo (sin .json) en el que esta guardado.
     #[serde(skip)]
@@ -380,6 +413,7 @@ impl Default for Script {
             run_mode: RunMode::Once,
             cancel_on_release: false,
             layer: None,
+            profile: None,
             steps: Vec::new(),
             file: String::new(),
         }
@@ -832,6 +866,7 @@ mod tests {
             run_mode: RunMode::Toggle,
             cancel_on_release: true,
             layer: Some(Button::Mute),
+            profile: Some("A pie".into()),
             steps: vec![
                 Step {
                     jitter_ms: 0,
