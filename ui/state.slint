@@ -133,6 +133,12 @@ export global App {
     in property <int> game-light: -1;
     out property <[color]> light-colors: [#3d7eff, #00c2ff, #00d68f, #a3e635, #ffc83d, #ff7a1a, #ff3b5c, #c77dff];
     callback set-game-light(int);
+    // Gatillos adaptativos del juego (indice de trigger-presets).
+    in property <int> game-l2: 0;
+    in property <int> game-r2: 0;
+    in property <[string]> trigger-presets;
+    callback set-game-trigger(bool, int);
+    callback test-triggers();
     in property <string> detect-text;
 
     // Script seleccionado

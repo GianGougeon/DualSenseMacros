@@ -1,6 +1,6 @@
 //! Lectura continua del DualSense por HID (USB y Bluetooth).
 
-use crate::pad::{Button, Buttons, PadState};
+use crate::pad::{Button, Buttons, PadState, TriggerEffect};
 
 pub const SONY_VID: u16 = 0x054C;
 pub const DUALSENSE_PID: u16 = 0x0CE6;
@@ -36,11 +36,16 @@ pub struct OutputState {
     pub mute_led: Option<u8>,
     /// (motor derecho/agudo, motor izquierdo/grave).
     pub rumble: Option<(u8, u8)>,
+    /// Efectos de los gatillos adaptativos (L2, R2).
+    pub triggers: Option<[TriggerEffect; 2]>,
 }
 
 impl OutputState {
     pub fn is_empty(&self) -> bool {
-        self.light.is_none() && self.mute_led.is_none() && self.rumble.is_none()
+        self.light.is_none()
+            && self.mute_led.is_none()
+            && self.rumble.is_none()
+            && self.triggers.is_none()
     }
 }
 
@@ -81,6 +86,11 @@ fn fill_common(c: &mut [u8], s: &OutputState) {
         c[44] = r;
         c[45] = g;
         c[46] = b;
+    }
+    if let Some([l2, r2]) = s.triggers {
+        c[0] |= 0x04 | 0x08;
+        c[10..21].copy_from_slice(&r2);
+        c[21..32].copy_from_slice(&l2);
     }
 }
 
@@ -545,6 +555,7 @@ mod tests {
             light: Some([10, 20, 30]),
             mute_led: Some(1),
             rumble: Some((200, 100)),
+            triggers: None,
         };
         let r = build_output(Connection::Usb, 0, &s, 48);
         assert_eq!(r.len(), 48);
@@ -575,6 +586,30 @@ mod tests {
         with_seed.extend_from_slice(&r[..74]);
         assert_eq!(
             u32::from_le_bytes([r[74], r[75], r[76], r[77]]),
+            crc32(0, &with_seed)
+        );
+    }
+
+    #[test]
+    fn writes_trigger_effects() {
+        let l2 = crate::pad::effect_weapon(4, 7, 8);
+        let r2 = crate::pad::effect_feedback(1, 8);
+        let s = OutputState {
+            triggers: Some([l2, r2]),
+            ..Default::default()
+        };
+        let u = build_output(Connection::Usb, 0, &s, 48);
+        assert_eq!(u[1], 0x0C);
+        assert_eq!(&u[11..22], &r2);
+        assert_eq!(&u[22..33], &l2);
+        let b = build_output(Connection::Bluetooth, 0, &s, 78);
+        assert_eq!(b[3], 0x0C);
+        assert_eq!(&b[13..24], &r2);
+        assert_eq!(&b[24..35], &l2);
+        let mut with_seed = vec![0xA2];
+        with_seed.extend_from_slice(&b[..74]);
+        assert_eq!(
+            u32::from_le_bytes([b[74], b[75], b[76], b[77]]),
             crc32(0, &with_seed)
         );
     }

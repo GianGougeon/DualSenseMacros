@@ -75,5 +75,10 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
-    ui::run(lib, tx, shared, status, pad_rec, start_minimized)
+    let exit_tx = tx.clone();
+    let r = ui::run(lib, tx, shared, status, pad_rec, start_minimized);
+    // Devuelve los gatillos a la normalidad antes de salir (el hilo del mando los escribe).
+    let _ = exit_tx.send(EngineMsg::Shutdown);
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    r
 }

@@ -172,6 +172,146 @@ impl TouchGesture {
     }
 }
 
+/// Efecto de gatillo adaptativo ya armado: los 11 bytes que espera el mando.
+pub type TriggerEffect = [u8; 11];
+
+/// Preajuste de resistencia para un gatillo adaptativo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+pub enum TriggerPreset {
+    #[default]
+    Off,
+    Soft,
+    Hard,
+    Weapon,
+    Bow,
+    Vibration,
+}
+
+impl TriggerPreset {
+    pub const ALL: [TriggerPreset; 6] = [
+        TriggerPreset::Off,
+        TriggerPreset::Soft,
+        TriggerPreset::Hard,
+        TriggerPreset::Weapon,
+        TriggerPreset::Bow,
+        TriggerPreset::Vibration,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            TriggerPreset::Off => "Normal",
+            TriggerPreset::Soft => "Suave",
+            TriggerPreset::Hard => "Fuerte",
+            TriggerPreset::Weapon => "Arma",
+            TriggerPreset::Bow => "Arco",
+            TriggerPreset::Vibration => "Vibracion",
+        }
+    }
+
+    /// Bytes del efecto (formato de los modos oficiales del DualSense).
+    pub fn effect(self) -> TriggerEffect {
+        match self {
+            TriggerPreset::Off => effect_off(),
+            TriggerPreset::Soft => effect_feedback(3, 3),
+            TriggerPreset::Hard => effect_feedback(1, 8),
+            TriggerPreset::Weapon => effect_weapon(4, 7, 8),
+            TriggerPreset::Bow => effect_bow(1, 6, 6, 8),
+            TriggerPreset::Vibration => effect_vibration(3, 8, 40),
+        }
+    }
+}
+
+/// Sin efecto: el gatillo vuelve a su recorrido normal.
+pub fn effect_off() -> TriggerEffect {
+    let mut e = [0u8; 11];
+    e[0] = 0x05;
+    e
+}
+
+/// Resistencia pareja desde `position` (0..9) con fuerza `strength` (1..8).
+pub fn effect_feedback(position: u8, strength: u8) -> TriggerEffect {
+    let force = (strength.clamp(1, 8) - 1) as u32;
+    let mut zones: u16 = 0;
+    let mut forces: u32 = 0;
+    for i in position.min(9)..10 {
+        zones |= 1 << i;
+        forces |= force << (3 * i as u32);
+    }
+    let f = forces.to_le_bytes();
+    let z = zones.to_le_bytes();
+    [0x21, z[0], z[1], f[0], f[1], f[2], f[3], 0, 0, 0, 0]
+}
+
+/// Clic de arma: resistencia entre `start` (2..7) y `end` (start+1..8) que se suelta de golpe.
+pub fn effect_weapon(start: u8, end: u8, strength: u8) -> TriggerEffect {
+    let start = start.clamp(2, 7);
+    let end = end.clamp(start + 1, 8);
+    let z = ((1u16 << start) | (1u16 << end)).to_le_bytes();
+    [
+        0x25,
+        z[0],
+        z[1],
+        strength.clamp(1, 8) - 1,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+    ]
+}
+
+/// Arco: tension creciente entre `start` y `end` y un empujon al soltar.
+pub fn effect_bow(start: u8, end: u8, strength: u8, snap: u8) -> TriggerEffect {
+    let start = start.min(8);
+    let end = end.clamp(start + 1, 8);
+    let z = ((1u16 << start) | (1u16 << end)).to_le_bytes();
+    let pair =
+        ((strength.clamp(1, 8) - 1) as u16 | (((snap.clamp(1, 8) - 1) as u16) << 3)).to_le_bytes();
+    [0x22, z[0], z[1], pair[0], pair[1], 0, 0, 0, 0, 0, 0]
+}
+
+/// Vibracion del gatillo desde `position` (0..9), amplitud 1..8 y frecuencia en Hz.
+pub fn effect_vibration(position: u8, amplitude: u8, frequency: u8) -> TriggerEffect {
+    let amp = (amplitude.clamp(1, 8) - 1) as u32;
+    let mut zones: u16 = 0;
+    let mut amps: u32 = 0;
+    for i in position.min(9)..10 {
+        zones |= 1 << i;
+        amps |= amp << (3 * i as u32);
+    }
+    let a = amps.to_le_bytes();
+    let z = zones.to_le_bytes();
+    [
+        0x26,
+        z[0],
+        z[1],
+        a[0],
+        a[1],
+        a[2],
+        a[3],
+        0,
+        0,
+        frequency.max(1),
+        0,
+    ]
+}
+
+/// Gatillos adaptativos de un juego.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct AdaptiveTriggers {
+    pub l2: TriggerPreset,
+    pub r2: TriggerPreset,
+}
+
+impl AdaptiveTriggers {
+    pub fn is_off(&self) -> bool {
+        self.l2 == TriggerPreset::Off && self.r2 == TriggerPreset::Off
+    }
+}
+
 /// Gatillo analogico.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Trigger {
@@ -302,6 +442,22 @@ mod tests {
         assert!(!b.contains_all(Buttons::from_list(&[Button::R1])));
         b.set(Button::L1, false);
         assert_eq!(b.iter().collect::<Vec<_>>(), vec![Button::Cross]);
+    }
+
+    #[test]
+    fn trigger_effect_bytes() {
+        assert_eq!(effect_off()[0], 0x05);
+        // Fuerza 8 desde la zona 1: zonas 1..9 activas y 7 en cada una.
+        let f = effect_feedback(1, 8);
+        assert_eq!(&f[..3], &[0x21, 0xFE, 0x03]);
+        assert_eq!(u32::from_le_bytes([f[3], f[4], f[5], f[6]]), 0x3FFF_FFF8);
+        assert_eq!(&effect_weapon(4, 7, 8)[..4], &[0x25, 0x90, 0x00, 7]);
+        let v = effect_vibration(3, 8, 40);
+        assert_eq!((v[0], v[9]), (0x26, 40));
+        assert_eq!(
+            &effect_bow(1, 6, 6, 8)[..5],
+            &[0x22, 0x42, 0x00, 0x3D, 0x00]
+        );
     }
 
     #[test]

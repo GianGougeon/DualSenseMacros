@@ -5,7 +5,9 @@ use crate::engine::{self, EngineMsg, EngineStatus, RunFlags};
 use crate::hid::Connection;
 use crate::keys::Key;
 use crate::output::MouseButton;
-use crate::pad::{Button, Dir8, PadState, Stick, TouchGesture, Trigger, TOUCH_H, TOUCH_W};
+use crate::pad::{
+    Button, Dir8, PadState, Stick, TouchGesture, Trigger, TriggerPreset, TOUCH_H, TOUCH_W,
+};
 use crate::recorder::{self, HookMode, PadEvent, PadInput, PadRecorder, Target};
 use crate::script::{Action, GameMode, Library, RunMode, Script, Step, Trashed, TriggerKind};
 use crate::tray::{self, TrayEvent};
@@ -286,6 +288,7 @@ fn engine_settings(c: &crate::script::AppConfig) -> engine::EngineSettings {
             rumble: c.rumble_feedback,
             mute_led: c.mute_led_paused,
             battery: c.battery_warning,
+            trigger_kick: c.trigger_kick,
         },
     }
 }
@@ -623,6 +626,12 @@ impl Ctl {
                 c.battery_warning,
             ),
             row(
+                "trigger_kick",
+                "Golpe en los gatillos",
+                "L2 y R2 vibran un instante cada vez que se ejecuta una macro.",
+                c.trigger_kick,
+            ),
+            row(
                 "close_to_tray",
                 "Cerrar a la bandeja",
                 "Al cerrar la ventana la app sigue funcionando junto al reloj. Para salir, usa Salir en el icono.",
@@ -647,6 +656,7 @@ impl Ctl {
             "rumble" => c.rumble_feedback = on,
             "mute_led" => c.mute_led_paused = on,
             "battery" => c.battery_warning = on,
+            "trigger_kick" => c.trigger_kick = on,
             "autostart" => {
                 let r = tray::set_autostart(on);
                 self.report(r);
@@ -874,6 +884,11 @@ impl Ctl {
                     .and_then(|l| LIGHT_PRESETS.iter().position(|p| *p == l))
                     .map_or(-1, |i| i as i32),
             );
+            let preset = |p: TriggerPreset| {
+                TriggerPreset::ALL.iter().position(|x| *x == p).unwrap_or(0) as i32
+            };
+            g.set_game_l2(preset(gm.config.adaptive.l2));
+            g.set_game_r2(preset(gm.config.adaptive.r2));
             g.set_sm_right(sm.stick == Stick::Right);
             g.set_sm_speed(sm.speed.round() as i32);
             g.set_sm_dead((sm.deadzone * 100.0).round() as i32);
@@ -1385,6 +1400,8 @@ pub fn run(
         g.set_key_names(ModelRc::from(Rc::new(VecModel::from(keys))));
         let mice: Vec<SharedString> = MouseButton::ALL.iter().map(|b| ss(b.label())).collect();
         g.set_mouse_names(ModelRc::from(Rc::new(VecModel::from(mice))));
+        let presets: Vec<SharedString> = TriggerPreset::ALL.iter().map(|p| ss(p.label())).collect();
+        g.set_trigger_presets(ModelRc::from(Rc::new(VecModel::from(presets))));
     }
 
     // --- Barra superior ---
@@ -1563,6 +1580,30 @@ pub fn run(
                 .ok()
                 .and_then(|i| LIGHT_PRESETS.get(i).copied())
         });
+    });
+    on!(ui, ctl, on_set_game_trigger, |c, right, i| {
+        let p = usize::try_from(i)
+            .ok()
+            .and_then(|i| TriggerPreset::ALL.get(i).copied())
+            .unwrap_or_default();
+        c.edit_game(|g| {
+            if right {
+                g.adaptive.r2 = p;
+            } else {
+                g.adaptive.l2 = p;
+            }
+        });
+    });
+    on!(ui, ctl, on_test_triggers, |c| {
+        let game = c.sel_game.filter(|gi| *gi < c.lib.games.len());
+        if let Some(gi) = game {
+            let t = c.lib.games[gi].config.adaptive;
+            let _ = c.tx.send(EngineMsg::TestTriggers(t));
+            c.toast(
+                "Gatillos aplicados 5 segundos: proba apretar L2 y R2",
+                false,
+            );
+        }
     });
     on!(ui, ctl, on_set_sm_on, |c, on| {
         c.edit_game(|g| g.stick_mouse.enabled = on);

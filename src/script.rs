@@ -2,7 +2,7 @@
 
 use crate::keys::Key;
 use crate::output::MouseButton;
-use crate::pad::{Button, Dir8, Stick, TouchGesture, Trigger};
+use crate::pad::{AdaptiveTriggers, Button, Dir8, Stick, TouchGesture, Trigger};
 use serde::{Deserialize, Serialize};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -115,6 +115,9 @@ pub struct GameConfig {
     /// Color de la barra de luz mientras el juego esta activo.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub light: Option<[u8; 3]>,
+    /// Resistencia de L2 y R2 mientras el juego esta activo.
+    #[serde(skip_serializing_if = "AdaptiveTriggers::is_off")]
+    pub adaptive: AdaptiveTriggers,
 }
 
 /// Que hace que se dispare un script.
@@ -311,6 +314,8 @@ pub struct AppConfig {
     pub mute_led_paused: bool,
     /// Barra roja intermitente con poca bateria.
     pub battery_warning: bool,
+    /// Golpe de vibracion en los gatillos al disparar una macro.
+    pub trigger_kick: bool,
 }
 
 impl Default for AppConfig {
@@ -326,6 +331,7 @@ impl Default for AppConfig {
             rumble_feedback: true,
             mute_led_paused: true,
             battery_warning: true,
+            trigger_kick: true,
         }
     }
 }

@@ -4,7 +4,7 @@ use crate::feedback::{Feedback, FeedbackSettings, DEFAULT_LIGHT};
 use crate::hid::OutputState;
 use crate::keys::Key;
 use crate::output::{self, MouseButton};
-use crate::pad::{Button, Buttons, PadState, TouchGesture, TOUCH_W};
+use crate::pad::{AdaptiveTriggers, Button, Buttons, PadState, TouchGesture, TOUCH_W};
 use crate::script::{Action, GameMode, RunMode, Script, Step, StickMouse, TriggerKind};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -702,6 +702,10 @@ pub enum EngineMsg {
     /// Datos de cada juego: stick como raton y color de la barra de luz.
     Games(Vec<GameInfo>),
     StopAll,
+    /// Aplica estos gatillos adaptativos unos segundos, este o no activo el juego.
+    TestTriggers(AdaptiveTriggers),
+    /// La app se cierra: devuelve los gatillos a la normalidad.
+    Shutdown,
 }
 
 /// Configuracion de stick como raton de un juego, con lo necesario para saber si esta activo.
@@ -711,6 +715,7 @@ pub struct GameInfo {
     pub game_exe: String,
     pub cfg: StickMouse,
     pub light: Option<[u8; 3]>,
+    pub adaptive: AdaptiveTriggers,
 }
 
 fn game_is_active(mode: GameMode, exe: &str, enabled: bool, paused: bool, fg_exe: &str) -> bool {
@@ -787,6 +792,25 @@ fn game_light(games: &[GameInfo], enabled: bool, paused: bool, fg: &str) -> [u8;
         .unwrap_or(DEFAULT_LIGHT)
 }
 
+/// Cuanto dura la prueba de gatillos desde el editor.
+const TEST_TRIGGERS_MS: u64 = 5000;
+
+/// Gatillos adaptativos del juego activo (el que esta al frente gana).
+fn game_adaptive(
+    games: &[GameInfo],
+    enabled: bool,
+    paused: bool,
+    fg: &str,
+) -> Option<AdaptiveTriggers> {
+    let active = |g: &&GameInfo| game_is_active(g.game_mode, &g.game_exe, enabled, paused, fg);
+    games
+        .iter()
+        .filter(active)
+        .filter(|g| !g.adaptive.is_off())
+        .max_by_key(|g| g.game_mode == GameMode::Foreground)
+        .map(|g| g.adaptive)
+}
+
 fn engine_loop(
     rx: Receiver<EngineMsg>,
     status: Arc<Mutex<EngineStatus>>,
@@ -808,6 +832,7 @@ fn engine_loop(
     let mut acc = (0.0f32, 0.0f32);
     let mut feedback = Feedback::default();
     let mut last_out: Option<OutputState> = None;
+    let mut test_triggers: Option<(AdaptiveTriggers, u64)> = None;
 
     loop {
         let msg = rx.recv_timeout(Duration::from_millis(5));
@@ -827,6 +852,22 @@ fn engine_loop(
                 for r in runs.values() {
                     r.cancel.store(true, Ordering::Relaxed);
                 }
+            }
+            Ok(EngineMsg::TestTriggers(t)) => {
+                let now = start.elapsed().as_millis() as u64;
+                test_triggers = Some((t, now + TEST_TRIGGERS_MS));
+            }
+            Ok(EngineMsg::Shutdown) => {
+                for r in runs.values() {
+                    r.cancel.store(true, Ordering::Relaxed);
+                }
+                let off = crate::pad::effect_off();
+                let _ = out.send(OutputState {
+                    triggers: Some([off, off]),
+                    rumble: Some((0, 0)),
+                    ..Default::default()
+                });
+                break;
             }
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => break,
@@ -910,7 +951,19 @@ fn engine_loop(
 
         // Luz y vibracion del mando.
         let base = game_light(&mice, enabled, paused, &fg);
-        let o = feedback.output(now_ms, base, !enabled, pad.battery, &settings.feedback);
+        test_triggers = test_triggers.filter(|(_, until)| now_ms < *until);
+        let adaptive = match test_triggers {
+            Some((t, _)) => Some(t),
+            None => game_adaptive(&mice, enabled, paused, &fg),
+        };
+        let o = feedback.output(
+            now_ms,
+            base,
+            !enabled,
+            pad.battery,
+            adaptive,
+            &settings.feedback,
+        );
         if last_out != Some(o) {
             let _ = out.send(o);
             last_out = Some(o);
@@ -1003,6 +1056,7 @@ pub fn send_scripts(tx: &Sender<EngineMsg>, lib: &crate::script::Library) {
             game_exe: g.config.exe.clone(),
             cfg: g.config.stick_mouse,
             light: g.config.light,
+            adaptive: g.config.adaptive,
         })
         .collect();
     let _ = tx.send(EngineMsg::Games(mice));
