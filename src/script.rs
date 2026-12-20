@@ -180,6 +180,11 @@ pub enum TriggerKind {
     Touch { gesture: TouchGesture },
     /// Sacudir o inclinar el mando.
     Motion { gesture: MotionGesture },
+    /// Botones apretados en orden, con menos de `max_gap_ms` entre uno y otro.
+    Sequence {
+        buttons: Vec<Button>,
+        max_gap_ms: u32,
+    },
 }
 
 impl Default for TriggerKind {
@@ -219,6 +224,17 @@ impl TriggerKind {
                 format!("Touchpad: {}", gesture.label().to_lowercase())
             }
             TriggerKind::Motion { gesture } => format!("Mando: {}", gesture.label().to_lowercase()),
+            TriggerKind::Sequence { buttons, .. } => {
+                if buttons.is_empty() {
+                    "Secuencia (sin botones)".into()
+                } else {
+                    buttons
+                        .iter()
+                        .map(|b| b.label())
+                        .collect::<Vec<_>>()
+                        .join(" > ")
+                }
+            }
         }
     }
 }

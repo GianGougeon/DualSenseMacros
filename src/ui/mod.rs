@@ -155,6 +155,8 @@ struct Ctl {
     macros_on: Arc<AtomicBool>,
     tray_hint_shown: bool,
     touches: Rc<VecModel<TouchPoint>>,
+    /// Grabando una secuencia del mando: inicio, ultimo boton nuevo y botones anteriores.
+    seq_rec: Option<(Instant, Instant, crate::pad::Buttons)>,
 }
 
 /// Nombres de los otros scripts activos del juego que usan el mismo disparador.
@@ -334,6 +336,7 @@ fn trig_index(t: &TriggerKind) -> i32 {
         TriggerKind::Tap { .. } => 6,
         TriggerKind::Touch { .. } => 7,
         TriggerKind::Motion { .. } => 8,
+        TriggerKind::Sequence { .. } => 9,
     }
 }
 
@@ -372,6 +375,10 @@ fn make_trigger(kind: i32, b: Button) -> TriggerKind {
         8 => TriggerKind::Motion {
             gesture: MotionGesture::Shake,
         },
+        9 => TriggerKind::Sequence {
+            buttons: Vec::new(),
+            max_gap_ms: 300,
+        },
         _ => TriggerKind::Trigger {
             trigger: Trigger::R2,
             threshold: 200,
@@ -388,6 +395,7 @@ fn selected_buttons(t: &TriggerKind) -> Vec<Button> {
         | TriggerKind::Tap { button, .. } => vec![*button],
         TriggerKind::Touch { .. } => vec![Button::Touchpad],
         TriggerKind::Motion { .. } => vec![],
+        TriggerKind::Sequence { buttons, .. } => buttons.clone(),
         TriggerKind::Stick {
             stick: Stick::Left, ..
         } => vec![Button::L3],
@@ -978,7 +986,8 @@ impl Ctl {
                         .position(|x| x == gesture)
                         .unwrap_or(0) as i32,
                 ),
-                TriggerKind::DoubleTap { max_gap_ms, .. } => g.set_gap_ms(*max_gap_ms as i32),
+                TriggerKind::DoubleTap { max_gap_ms, .. }
+                | TriggerKind::Sequence { max_gap_ms, .. } => g.set_gap_ms(*max_gap_ms as i32),
                 TriggerKind::Stick {
                     stick,
                     dir,
@@ -1183,6 +1192,54 @@ impl Ctl {
     }
 
     /// Lo que se revisa periodicamente. Devuelve `true` si hay que refrescar todo.
+    fn stop_seq_rec(&mut self) {
+        if self.seq_rec.take().is_some() {
+            let _ = self.tx.send(EngineMsg::Paused(false));
+        }
+    }
+
+    /// Agrega a la secuencia los botones que se acaban de apretar. Termina sola
+    /// despues de 1,5 s sin botones nuevos (o 10 s en total).
+    fn tick_seq_rec(&mut self, pad: &PadState) -> bool {
+        let Some((start, last, prev)) = self.seq_rec else {
+            return false;
+        };
+        // Si se cambio de script o de tipo de disparador, se deja de grabar.
+        let is_seq = matches!(
+            self.cur()
+                .map(|(gi, si)| &self.lib.games[gi].scripts[si].trigger),
+            Some(TriggerKind::Sequence { .. })
+        );
+        if !is_seq {
+            self.stop_seq_rec();
+            return true;
+        }
+        let newly: Vec<Button> = crate::pad::Buttons(pad.buttons.0 & !prev.0)
+            .iter()
+            .collect();
+        let mut last = last;
+        if !newly.is_empty() {
+            last = Instant::now();
+            self.edit(|s| {
+                if let TriggerKind::Sequence { buttons, .. } = &mut s.trigger {
+                    buttons.extend(newly);
+                }
+            });
+        }
+        let has_any = matches!(
+            self.cur().map(|(gi, si)| &self.lib.games[gi].scripts[si].trigger),
+            Some(TriggerKind::Sequence { buttons, .. }) if !buttons.is_empty()
+        );
+        if (has_any && last.elapsed() > Duration::from_millis(1500))
+            || start.elapsed() > Duration::from_secs(10)
+        {
+            self.stop_seq_rec();
+        } else {
+            self.seq_rec = Some((start, last, pad.buttons));
+        }
+        true
+    }
+
     fn tick(&mut self, ui: &AppWindow) -> bool {
         let g = ui.global::<App>();
         let mut dirty = false;
@@ -1205,6 +1262,10 @@ impl Ctl {
         }
         let pressed: Vec<bool> = Button::ALL.iter().map(|b| pad.buttons.has(*b)).collect();
         sync_vec(&self.pressed, pressed);
+        g.set_seq_recording(self.seq_rec.is_some());
+        if self.tick_seq_rec(&pad) {
+            dirty = true;
+        }
         let (lx, ly) = pad.stick(Stick::Left);
         let (rx, ry) = pad.stick(Stick::Right);
         g.set_lx(lx);
@@ -1417,6 +1478,7 @@ pub fn run(
         macros_on,
         tray_hint_shown: false,
         touches: Rc::new(VecModel::default()),
+        seq_rec: None,
     }));
 
     {
@@ -1718,6 +1780,8 @@ pub fn run(
             | TriggerKind::Release { button }
             | TriggerKind::Tap { button, .. } => *button = b,
             TriggerKind::Touch { .. } | TriggerKind::Motion { .. } => {}
+            // En la secuencia, cada clic agrega el boton al final.
+            TriggerKind::Sequence { buttons, .. } => buttons.push(b),
             TriggerKind::Stick { stick, .. } => match b {
                 Button::L3 => *stick = Stick::Left,
                 Button::R3 => *stick = Stick::Right,
@@ -1738,11 +1802,27 @@ pub fn run(
             c.edit(|s| s.trigger = TriggerKind::Combo { buttons: pressed });
         }
     });
-    on!(ui, ctl, on_clear_combo, |c| {
+    on!(ui, ctl, on_record_sequence, |c| {
+        if c.seq_rec.is_some() {
+            c.stop_seq_rec();
+            return;
+        }
+        let now = Instant::now();
+        c.seq_rec = Some((now, now, c.pad().buttons));
         c.edit(|s| {
-            if let TriggerKind::Combo { buttons } = &mut s.trigger {
+            if let TriggerKind::Sequence { buttons, .. } = &mut s.trigger {
                 buttons.clear();
             }
+        });
+        // Mientras se graba, las macros no se disparan.
+        let _ = c.tx.send(EngineMsg::Paused(true));
+    });
+    on!(ui, ctl, on_clear_combo, |c| {
+        c.edit(|s| match &mut s.trigger {
+            TriggerKind::Combo { buttons } | TriggerKind::Sequence { buttons, .. } => {
+                buttons.clear()
+            }
+            _ => {}
         });
     });
     on!(ui, ctl, on_set_hold, |c, v| {
@@ -1776,10 +1856,10 @@ pub fn run(
         });
     });
     on!(ui, ctl, on_set_gap, |c, v| {
-        c.edit(|s| {
-            if let TriggerKind::DoubleTap { max_gap_ms, .. } = &mut s.trigger {
-                *max_gap_ms = v.max(0) as u32;
-            }
+        c.edit(|s| match &mut s.trigger {
+            TriggerKind::DoubleTap { max_gap_ms, .. }
+            | TriggerKind::Sequence { max_gap_ms, .. } => *max_gap_ms = v.max(0) as u32,
+            _ => {}
         });
     });
     on!(ui, ctl, on_set_stick_right, |c, right| {

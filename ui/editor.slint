@@ -397,6 +397,56 @@ component TriggerParams inherits VerticalLayout {
             }
         }
     }
+    if App.trig-kind == 9 : VerticalLayout {
+        spacing: 10px;
+        Text { text: "Secuencia de botones"; font-size: 14px; font-weight: 600; color: Theme.text; }
+        Hint { text: "Apreta los botones uno detras de otro, en orden (como un combo de juego de pelea). Clic en el dibujo agrega un boton al final."; }
+        HorizontalLayout {
+            spacing: 6px;
+            alignment: start;
+            if App.trig-desc == "Secuencia (sin botones)" : Text {
+                text: App.seq-recording ? "Apreta los botones en el mando..." : "Todavia no tiene botones.";
+                font-size: 13px;
+                color: App.seq-recording ? Theme.pressed : Theme.text-faint;
+            }
+            if App.trig-desc != "Secuencia (sin botones)" : Text {
+                text: App.trig-desc;
+                font-size: 15px;
+                font-weight: 600;
+                color: Theme.accent.brighter(0.4);
+                wrap: word-wrap;
+            }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            ActionButton {
+                icon: App.seq-recording ? "\u{E71A}" : "\u{E7C8}";
+                text: App.seq-recording ? "Terminar" : "Grabar del mando";
+                active: App.seq-recording;
+                clicked => { App.record-sequence(); }
+            }
+            ActionButton {
+                icon: "\u{E894}";
+                text: "Limpiar";
+                clicked => { App.clear-combo(); }
+            }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            Label { text: "Maximo entre botones"; }
+            NumField {
+                width: 120px;
+                minimum: 50;
+                maximum: 2000;
+                step: 25;
+                unit: "ms";
+                source: App.gap-ms;
+                edited(v) => { App.set-gap(v); }
+            }
+        }
+    }
     if App.trig-kind == 2 : VerticalLayout {
         spacing: 10px;
         Text { text: "Doble toque"; font-size: 14px; font-weight: 600; color: Theme.text; }
@@ -568,10 +618,10 @@ component TriggerCard inherits Card {
         }
         Segmented {
             segment-width: 88px;
-            options: ["Combinacion", "Mantener", "Doble toque", "Al soltar", "Toque corto", "Stick", "Gatillo", "Touchpad", "Movimiento"];
-            // El orden visual no coincide con el indice interno (Toque corto = 6, Touchpad = 7).
-            property <[int]> order: [0, 1, 2, 3, 6, 4, 5, 7, 8];
-            current: App.trig-kind == 6 ? 4 : App.trig-kind == 4 ? 5 : App.trig-kind == 5 ? 6 : App.trig-kind;
+            options: ["Combinacion", "Secuencia", "Mantener", "Doble toque", "Al soltar", "Toque corto", "Stick", "Gatillo", "Touchpad", "Movimiento"];
+            // El orden visual no coincide con el indice interno.
+            property <[int]> order: [0, 9, 1, 2, 3, 6, 4, 5, 7, 8];
+            current: App.trig-kind == 9 ? 1 : App.trig-kind == 6 ? 5 : App.trig-kind == 4 ? 6 : App.trig-kind == 5 ? 7 : App.trig-kind == 0 ? 0 : App.trig-kind + 1;
             picked(i) => { App.set-trig-kind(self.order[i]); }
         }
         HorizontalLayout {

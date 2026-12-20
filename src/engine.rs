@@ -35,6 +35,9 @@ struct TrigState {
     fired: bool,
     press_at: Option<u64>,
     last_tap_at: Option<u64>,
+    /// Secuencia: cuantos botones ya se apretaron en orden y cuando el ultimo.
+    seq_pos: usize,
+    seq_at: u64,
 }
 
 /// Desplazamiento minimo (unidades del touchpad) para que cuente como deslizar.
@@ -180,6 +183,8 @@ pub struct Evaluator {
     states: Vec<TrigState>,
     touch: TouchTracker,
     motion: MotionTracker,
+    /// Botones del reporte anterior (para ver cuales se acaban de apretar).
+    prev: Buttons,
 }
 
 fn combo_set(t: &TriggerKind) -> Option<Buttons> {
@@ -199,8 +204,8 @@ fn condition(t: &TriggerKind, pad: &PadState, was_held: bool) -> bool {
         | TriggerKind::Tap { button, .. } => pad.buttons.has(*button),
         // Los gestos son eventos, no algo que se mantiene.
         TriggerKind::Touch { .. } => false,
-        // El movimiento lo sigue el evaluador (necesita historia).
-        TriggerKind::Motion { .. } => false,
+        // El movimiento y las secuencias los sigue el evaluador (necesitan historia).
+        TriggerKind::Motion { .. } | TriggerKind::Sequence { .. } => false,
         TriggerKind::Stick {
             stick,
             dir,
@@ -230,6 +235,7 @@ impl Evaluator {
                 ..Default::default()
             })
             .collect();
+        self.prev = pad.buttons;
     }
 
     /// Evalua un reporte. `active[i]` indica si el script `i` puede dispararse.
@@ -294,6 +300,7 @@ impl Evaluator {
                 st.fired = false;
                 st.press_at = None;
                 st.last_tap_at = None;
+                st.seq_pos = 0;
                 continue;
             }
             match t {
@@ -363,6 +370,34 @@ impl Evaluator {
                     }
                     continue;
                 }
+                TriggerKind::Sequence {
+                    buttons,
+                    max_gap_ms,
+                } => {
+                    if buttons.is_empty() {
+                        continue;
+                    }
+                    if st.seq_pos > 0 && now_ms.saturating_sub(st.seq_at) > *max_gap_ms as u64 {
+                        st.seq_pos = 0;
+                    }
+                    let newly = Buttons(pads[i].buttons.0 & !self.prev.0);
+                    for b in newly.iter() {
+                        if buttons.get(st.seq_pos) == Some(&b) {
+                            st.seq_pos += 1;
+                        } else if buttons[0] == b {
+                            st.seq_pos = 1;
+                        } else {
+                            st.seq_pos = 0;
+                            continue;
+                        }
+                        st.seq_at = now_ms;
+                        if st.seq_pos == buttons.len() {
+                            st.seq_pos = 0;
+                            out.push(TrigEvent::Fire(i));
+                        }
+                    }
+                    continue;
+                }
                 TriggerKind::Stick { .. }
                 | TriggerKind::Trigger { .. }
                 | TriggerKind::Motion { .. } => {
@@ -377,6 +412,7 @@ impl Evaluator {
                 out.push(TrigEvent::End(i));
             }
         }
+        self.prev = pad.buttons;
         out
     }
 }
@@ -1218,6 +1254,7 @@ fn effective_mode(s: &Script) -> RunMode {
             TriggerKind::Release { .. }
             | TriggerKind::Tap { .. }
             | TriggerKind::Touch { .. }
+            | TriggerKind::Sequence { .. }
             | TriggerKind::Motion {
                 gesture: MotionGesture::Shake,
             },
@@ -1988,5 +2025,47 @@ mod tests {
         // 500 / 16.384 = 30.5 grados/s hacia la izquierda -> 305 px/s a la izquierda.
         assert!((vx + 305.2).abs() < 0.5, "{vx}");
         assert_eq!(vy, 0.0);
+    }
+
+    #[test]
+    fn button_sequence_in_order_and_in_time() {
+        let tr = [TriggerKind::Sequence {
+            buttons: vec![Button::Down, Button::Right, Button::Square],
+            max_gap_ms: 300,
+        }];
+        let tr: Vec<&TriggerKind> = tr.iter().collect();
+        let a = [true];
+        let mut e = Evaluator::default();
+        let mut press = |e: &mut Evaluator, b: Button, t: u64| {
+            let fired = e.update(&tr, &a, &pad(&[b]), t);
+            assert!(e.update(&tr, &a, &pad(&[]), t + 50).is_empty());
+            fired
+        };
+        e.update(&tr, &a, &pad(&[]), 0);
+        // En orden y a tiempo: dispara con el ultimo.
+        assert!(press(&mut e, Button::Down, 100).is_empty());
+        assert!(press(&mut e, Button::Right, 300).is_empty());
+        assert_eq!(press(&mut e, Button::Square, 500), vec![TrigEvent::Fire(0)]);
+        // Desordenada: no.
+        assert!(press(&mut e, Button::Right, 1000).is_empty());
+        assert!(press(&mut e, Button::Down, 1200).is_empty());
+        assert!(press(&mut e, Button::Square, 1400).is_empty());
+        // Un boton de mas en el medio la corta.
+        assert!(press(&mut e, Button::Down, 2000).is_empty());
+        assert!(press(&mut e, Button::Cross, 2100).is_empty());
+        assert!(press(&mut e, Button::Right, 2200).is_empty());
+        assert!(press(&mut e, Button::Square, 2300).is_empty());
+        // Muy lenta: no.
+        assert!(press(&mut e, Button::Down, 3000).is_empty());
+        assert!(press(&mut e, Button::Right, 3500).is_empty());
+        assert!(press(&mut e, Button::Square, 3700).is_empty());
+        // Empezar de nuevo a mitad de camino vale.
+        assert!(press(&mut e, Button::Down, 5000).is_empty());
+        assert!(press(&mut e, Button::Down, 5200).is_empty());
+        assert!(press(&mut e, Button::Right, 5400).is_empty());
+        assert_eq!(
+            press(&mut e, Button::Square, 5600),
+            vec![TrigEvent::Fire(0)]
+        );
     }
 }

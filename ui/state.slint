@@ -248,6 +248,9 @@ export global App {
     callback pad-click(int);
     callback take-from-pad();
     callback clear-combo();
+    // Secuencia de botones
+    in property <bool> seq-recording;
+    callback record-sequence();
     callback set-hold(int);
     callback set-gap(int);
     callback set-tap-ms(int);
